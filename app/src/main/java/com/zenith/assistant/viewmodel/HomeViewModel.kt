@@ -6,6 +6,7 @@ import com.zenith.assistant.data.SettingsRepository
 import com.zenith.assistant.domain.model.AIProviderType
 import com.zenith.assistant.domain.model.AppSettings
 import com.zenith.assistant.domain.model.VoiceOrbState
+import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.speech.TextToSpeechManager
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,18 +18,21 @@ data class HomeUiState(
     val greeting: String = "Welcome back",
     val aiStatusText: String = "Online • Mock Mode",
     val orbState: VoiceOrbState = VoiceOrbState.IDLE,
+    val memoryCount: Int = 0,
     val settings: AppSettings = AppSettings()
 )
 
 class HomeViewModel(
     settingsRepository: SettingsRepository,
+    memoryManager: MemoryManager,
     private val ttsManager: TextToSpeechManager
 ) : ViewModel() {
 
     val uiState: StateFlow<HomeUiState> = combine(
         settingsRepository.settingsFlow,
-        ttsManager.isSpeaking
-    ) { settings, isSpeaking ->
+        ttsManager.isSpeaking,
+        memoryManager.observeMemoryCount()
+    ) { settings, isSpeaking, memCount ->
         val statusLabel = when (settings.providerType) {
             AIProviderType.MOCK -> "Online • Mock Mode"
             AIProviderType.API -> if (settings.apiKey.isNotBlank()) "Online • API Connected" else "API Mode • Key Missing"
@@ -37,6 +41,7 @@ class HomeViewModel(
             greeting = computeGreeting(),
             aiStatusText = statusLabel,
             orbState = if (isSpeaking) VoiceOrbState.SPEAKING else VoiceOrbState.IDLE,
+            memoryCount = memCount,
             settings = settings
         )
     }.stateIn(

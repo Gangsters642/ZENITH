@@ -121,10 +121,10 @@ class VoiceViewModel(
             isProcessing.value = false
 
             result.fold(
-                onSuccess = { aiMessage ->
-                    latestAiResponse.value = aiMessage.content
+                onSuccess = { outcome ->
+                    latestAiResponse.value = outcome.aiMessage.content
                     ttsManager.speak(
-                        text = aiMessage.content,
+                        text = outcome.aiMessage.content,
                         languageTag = settings.voiceLanguage.localeTag,
                         speechRate = settings.ttsSpeechRate
                     )

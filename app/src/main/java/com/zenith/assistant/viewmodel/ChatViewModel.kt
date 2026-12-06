@@ -6,7 +6,11 @@ import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.SettingsRepository
 import com.zenith.assistant.domain.model.AppSettings
 import com.zenith.assistant.domain.model.ChatMessage
+import com.zenith.assistant.domain.model.Conversation
+import com.zenith.assistant.domain.model.MemoryCategory
+import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.speech.SpeechRecognitionManager
+import com.zenith.assistant.speech.SpeechRecognitionState
 import com.zenith.assistant.speech.TextToSpeechManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,16 +21,21 @@ import kotlinx.coroutines.launch
 
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
+    val conversations: List<Conversation> = emptyList(),
+    val activeConversationId: String? = null,
     val inputText: String = "",
     val isLoading: Boolean = false,
     val isListening: Boolean = false,
     val isSpeaking: Boolean = false,
     val errorMessage: String? = null,
+    val memoryNotice: String? = null,
+    val lastAutoSavedMemoryId: String? = null,
     val settings: AppSettings = AppSettings()
 )
 
 class ChatViewModel(
     private val chatRepository: ChatRepository,
+    private val memoryManager: MemoryManager,
     settingsRepository: SettingsRepository,
     private val speechManager: SpeechRecognitionManager,
     private val ttsManager: TextToSpeechManager
@@ -35,32 +44,53 @@ class ChatViewModel(
     private val inputText = MutableStateFlow("")
     private val isLoading = MutableStateFlow(false)
     private val localError = MutableStateFlow<String?>(null)
+    private val memoryNotice = MutableStateFlow<String?>(null)
+    private val lastAutoSavedMemoryId = MutableStateFlow<String?>(null)
+
+    init {
+        viewModelScope.launch {
+            chatRepository.ensureActiveConversation()
+        }
+    }
 
     val uiState: StateFlow<ChatUiState> = combine(
         chatRepository.messages,
+        chatRepository.conversations,
+        chatRepository.activeConversationId,
         inputText,
         isLoading,
         speechManager.state,
         ttsManager.isSpeaking,
         settingsRepository.settingsFlow,
-        localError
+        localError,
+        memoryNotice,
+        lastAutoSavedMemoryId
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val messages = values[0] as List<ChatMessage>
-        val text = values[1] as String
-        val loading = values[2] as Boolean
-        val speechState = values[3] as com.zenith.assistant.speech.SpeechRecognitionState
-        val speaking = values[4] as Boolean
-        val settings = values[5] as AppSettings
-        val error = values[6] as String?
+        @Suppress("UNCHECKED_CAST")
+        val conversations = values[1] as List<Conversation>
+        val activeConvId = values[2] as String?
+        val text = values[3] as String
+        val loading = values[4] as Boolean
+        val speechState = values[5] as SpeechRecognitionState
+        val speaking = values[6] as Boolean
+        val settings = values[7] as AppSettings
+        val error = values[8] as String?
+        val notice = values[9] as String?
+        val savedId = values[10] as String?
 
         ChatUiState(
             messages = messages,
+            conversations = conversations,
+            activeConversationId = activeConvId,
             inputText = text,
             isLoading = loading,
             isListening = speechState.isListening,
             isSpeaking = speaking,
             errorMessage = error ?: speechState.errorMessage,
+            memoryNotice = notice,
+            lastAutoSavedMemoryId = savedId,
             settings = settings
         )
     }.stateIn(
@@ -85,9 +115,64 @@ class ChatViewModel(
         viewModelScope.launch {
             val result = chatRepository.sendMessage(text, uiState.value.settings)
             isLoading.value = false
-            result.onFailure { err ->
-                localError.value = err.localizedMessage ?: "Failed to get a response."
-            }
+            result.fold(
+                onSuccess = { outcome ->
+                    if (outcome.memoryNotice != null) {
+                        memoryNotice.value = outcome.memoryNotice
+                        lastAutoSavedMemoryId.value = outcome.autoSavedMemoryId
+                    }
+                },
+                onFailure = { err ->
+                    localError.value = err.localizedMessage ?: "Failed to get a response."
+                }
+            )
+        }
+    }
+
+    fun saveMessageToMemory(content: String) {
+        viewModelScope.launch {
+            val res = memoryManager.saveMemory(
+                content = content,
+                category = MemoryCategory.IMPORTANT_FACT,
+                importance = 4,
+                sourceConversationId = uiState.value.activeConversationId
+            )
+            memoryNotice.value = res.message
+            lastAutoSavedMemoryId.value = res.memory?.id
+        }
+    }
+
+    fun undoLastAutoSavedMemory() {
+        val id = lastAutoSavedMemoryId.value ?: return
+        viewModelScope.launch {
+            memoryManager.deleteMemory(id)
+            memoryNotice.value = "Removed from Memory Vault."
+            lastAutoSavedMemoryId.value = null
+        }
+    }
+
+    fun dismissMemoryNotice() {
+        memoryNotice.value = null
+        lastAutoSavedMemoryId.value = null
+    }
+
+    fun startNewConversation() {
+        viewModelScope.launch {
+            ttsManager.stop()
+            chatRepository.createNewConversation()
+        }
+    }
+
+    fun openConversation(conversationId: String) {
+        viewModelScope.launch {
+            ttsManager.stop()
+            chatRepository.openConversation(conversationId)
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        viewModelScope.launch {
+            chatRepository.deleteConversation(conversationId)
         }
     }
 
@@ -112,9 +197,11 @@ class ChatViewModel(
     }
 
     fun clearConversation() {
-        ttsManager.stop()
-        chatRepository.clearConversation()
-        localError.value = null
+        viewModelScope.launch {
+            ttsManager.stop()
+            chatRepository.clearCurrentConversation()
+            localError.value = null
+        }
     }
 
     fun dismissError() {

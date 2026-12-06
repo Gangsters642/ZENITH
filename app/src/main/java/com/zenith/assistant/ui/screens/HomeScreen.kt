@@ -52,6 +52,7 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenChat: () -> Unit,
     onOpenVoice: () -> Unit,
+    onOpenMemoryVault: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -140,7 +141,6 @@ fun HomeScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    // Futuristic AI Avatar Placeholder
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -220,28 +220,32 @@ fun HomeScreen(
                 )
             }
 
-            // Memory & Automation Placeholders (Future Phases)
+            // Memory Vault (Active in Phase 2) & Automation Placeholder (Phase 3)
             Text(
-                text = "UPCOMING MODULES",
+                text = "MODULES",
                 style = MaterialTheme.typography.labelMedium,
                 color = tertiary
             )
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = tertiary.copy(alpha = 0.3f)
+                borderColor = primary.copy(alpha = 0.45f),
+                onClick = onOpenMemoryVault
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Memory,
-                        contentDescription = null,
-                        tint = tertiary,
+                        contentDescription = "Memory Vault",
+                        tint = primary,
                         modifier = Modifier.size(26.dp)
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
-                        Text(text = "Long-Term Memory • Phase 2", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Owner preferences, persistent recall, and context graph will activate here.",
+                            text = "Memory Vault • ${state.memoryCount} Saved",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Local on-device recall for your profile, preferences, facts, and goals. Tap to manage.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }

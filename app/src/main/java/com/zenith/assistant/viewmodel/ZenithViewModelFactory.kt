@@ -12,10 +12,15 @@ class ZenithViewModelFactory(
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         return when {
             modelClass.isAssignableFrom(HomeViewModel::class.java) ->
-                HomeViewModel(container.settingsRepository, container.textToSpeechManager) as T
+                HomeViewModel(
+                    container.settingsRepository,
+                    container.memoryManager,
+                    container.textToSpeechManager
+                ) as T
             modelClass.isAssignableFrom(ChatViewModel::class.java) ->
                 ChatViewModel(
                     container.chatRepository,
+                    container.memoryManager,
                     container.settingsRepository,
                     container.speechRecognitionManager,
                     container.textToSpeechManager
@@ -27,6 +32,8 @@ class ZenithViewModelFactory(
                     container.speechRecognitionManager,
                     container.textToSpeechManager
                 ) as T
+            modelClass.isAssignableFrom(MemoryViewModel::class.java) ->
+                MemoryViewModel(container.memoryManager) as T
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
                 SettingsViewModel(container.settingsRepository, container.textToSpeechManager) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

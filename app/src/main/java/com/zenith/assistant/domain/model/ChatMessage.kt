@@ -11,8 +11,10 @@ enum class MessageSender {
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
+    val conversationId: String = "",
     val content: String,
     val sender: MessageSender,
     val timestamp: String = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")),
+    val createdAt: Long = System.currentTimeMillis(),
     val isError: Boolean = false
 )
