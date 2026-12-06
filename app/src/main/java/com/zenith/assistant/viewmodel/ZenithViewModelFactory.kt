@@ -1,0 +1,35 @@
+package com.zenith.assistant.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.zenith.assistant.di.ZenithContainer
+
+class ZenithViewModelFactory(
+    private val container: ZenithContainer
+) : ViewModelProvider.Factory {
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        return when {
+            modelClass.isAssignableFrom(HomeViewModel::class.java) ->
+                HomeViewModel(container.settingsRepository, container.textToSpeechManager) as T
+            modelClass.isAssignableFrom(ChatViewModel::class.java) ->
+                ChatViewModel(
+                    container.chatRepository,
+                    container.settingsRepository,
+                    container.speechRecognitionManager,
+                    container.textToSpeechManager
+                ) as T
+            modelClass.isAssignableFrom(VoiceViewModel::class.java) ->
+                VoiceViewModel(
+                    container.chatRepository,
+                    container.settingsRepository,
+                    container.speechRecognitionManager,
+                    container.textToSpeechManager
+                ) as T
+            modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
+                SettingsViewModel(container.settingsRepository, container.textToSpeechManager) as T
+            else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+        }
+    }
+}

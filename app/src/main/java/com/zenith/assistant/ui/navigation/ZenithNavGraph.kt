@@ -1,0 +1,67 @@
+package com.zenith.assistant.ui.navigation
+
+import androidx.compose.runtime.Composable
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.zenith.assistant.ui.screens.ChatScreen
+import com.zenith.assistant.ui.screens.HomeScreen
+import com.zenith.assistant.ui.screens.SettingsScreen
+import com.zenith.assistant.ui.screens.VoiceScreen
+import com.zenith.assistant.viewmodel.ChatViewModel
+import com.zenith.assistant.viewmodel.HomeViewModel
+import com.zenith.assistant.viewmodel.SettingsViewModel
+import com.zenith.assistant.viewmodel.VoiceViewModel
+import com.zenith.assistant.viewmodel.ZenithViewModelFactory
+
+object ZenithRoutes {
+    const val HOME = "home"
+    const val CHAT = "chat"
+    const val VOICE = "voice"
+    const val SETTINGS = "settings"
+}
+
+@Composable
+fun ZenithNavGraph(factory: ZenithViewModelFactory) {
+    val navController = rememberNavController()
+
+    NavHost(
+        navController = navController,
+        startDestination = ZenithRoutes.HOME
+    ) {
+        composable(ZenithRoutes.HOME) {
+            val vm: HomeViewModel = viewModel(factory = factory)
+            HomeScreen(
+                viewModel = vm,
+                onOpenChat = { navController.navigate(ZenithRoutes.CHAT) },
+                onOpenVoice = { navController.navigate(ZenithRoutes.VOICE) },
+                onOpenSettings = { navController.navigate(ZenithRoutes.SETTINGS) }
+            )
+        }
+
+        composable(ZenithRoutes.CHAT) {
+            val vm: ChatViewModel = viewModel(factory = factory)
+            ChatScreen(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ZenithRoutes.VOICE) {
+            val vm: VoiceViewModel = viewModel(factory = factory)
+            VoiceScreen(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ZenithRoutes.SETTINGS) {
+            val vm: SettingsViewModel = viewModel(factory = factory)
+            SettingsScreen(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+    }
+}
