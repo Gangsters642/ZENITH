@@ -1,9 +1,15 @@
 package com.zenith.assistant.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,13 +19,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,27 +38,38 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.zenith.assistant.domain.model.AIProviderType
+import com.zenith.assistant.ai.UrlBuilder
+import com.zenith.assistant.domain.model.AuthMethod
+import com.zenith.assistant.domain.model.ConnectionMode
+import com.zenith.assistant.domain.model.ConnectionStatus
+import com.zenith.assistant.domain.model.ProviderProfile
+import com.zenith.assistant.domain.model.ProviderType
 import com.zenith.assistant.domain.model.VoiceLanguage
 import com.zenith.assistant.domain.model.ZenithThemeStyle
 import com.zenith.assistant.ui.components.GlassCard
-import com.zenith.assistant.viewmodel.ConnectionTestState
 import com.zenith.assistant.viewmodel.SettingsViewModel
 import java.util.Locale
+
+private val StatusGreen = Color(0xFF1EE6A8)
+private val StatusAmber = Color(0xFFFFB74D)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -59,26 +77,25 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit
 ) {
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val testState by viewModel.connectionTestState.collectAsStateWithLifecycle()
-    var pendingApiKey by remember { mutableStateOf("") }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val form = state.form
+    val primary = MaterialTheme.colorScheme.primary
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Settings", style = MaterialTheme.typography.titleMedium) },
+                title = { Text("AI API & Gateway Settings", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = "Back",
+                            tint = primary
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         }
     ) { innerPadding ->
@@ -87,198 +104,344 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // AI Provider Section
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "AI BRAIN PROVIDER",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Status Banner
+            if (state.statusBanner != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, primary.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    AIProviderType.entries.forEach { provider ->
-                        FilterChip(
-                            selected = settings.providerType == provider,
-                            onClick = { viewModel.setProviderType(provider) },
-                            label = { Text(provider.displayName) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = state.statusBanner.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = primary,
+                            modifier = Modifier.weight(1f)
                         )
+                        TextButton(onClick = viewModel::dismissBanner) { Text("OK") }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = settings.apiEndpoint,
-                    onValueChange = viewModel::setApiEndpoint,
-                    label = { Text("Base URL") },
-                    placeholder = { Text("Paste your DeepSeek Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+            // 1. AI CONNECTION ARCHITECTURE CARD (Exact Screenshot Layout)
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "AI CONNECTION ARCHITECTURE • ${state.settings.connectionMode.badgeLabel}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = primary
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
-                OutlinedTextField(
-                    value = settings.modelName,
-                    onValueChange = viewModel::setModelName,
-                    label = { Text("Model Name") },
-                    placeholder = { Text("Enter your exact DeepSeek model name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ArchitectureModeButton(
+                        label = ConnectionMode.CLOUDFLARE_GATEWAY.displayName,
+                        selected = state.settings.connectionMode == ConnectionMode.CLOUDFLARE_GATEWAY,
+                        onClick = { viewModel.setConnectionMode(ConnectionMode.CLOUDFLARE_GATEWAY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ArchitectureModeButton(
+                        label = ConnectionMode.DIRECT_API.displayName,
+                        selected = state.settings.connectionMode == ConnectionMode.DIRECT_API,
+                        onClick = { viewModel.setConnectionMode(ConnectionMode.DIRECT_API) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                // Masked API Key Status (never displays full key after saving)
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Key,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Explicit Fallback Routing", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            text = "API Key: ${settings.maskedApiKey()}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (settings.apiKey.isNotBlank()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "If primary fails (timeout/5xx/rate limit), try enabled Fallback profiles and notify you.",
+                            style = MaterialTheme.typography.labelMedium
                         )
                     }
-                    if (settings.apiKey.isNotBlank()) {
-                        TextButton(onClick = viewModel::clearApiKey) {
-                            Text("Clear", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
+                    Switch(
+                        checked = state.settings.fallbackEnabled,
+                        onCheckedChange = viewModel::setFallbackEnabled
+                    )
                 }
+            }
 
-                OutlinedTextField(
-                    value = pendingApiKey,
-                    onValueChange = { pendingApiKey = it },
-                    label = { Text(if (settings.apiKey.isBlank()) "Enter API Key" else "Replace API Key") },
-                    placeholder = { Text("Paste key and tap Save Key") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
+            // 2. ADD / EDIT AI PROVIDER FORM CARD
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
-                        onClick = {
-                            viewModel.saveApiKey(pendingApiKey)
-                            pendingApiKey = ""
-                        },
-                        enabled = pendingApiKey.isNotBlank()
-                    ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save Key")
+                    Text(
+                        text = if (form.editingProfileId != null) "EDIT AI PROVIDER" else "ADD AI PROVIDER",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = primary
+                    )
+                    if (form.editingProfileId != null) {
+                        TextButton(onClick = viewModel::cancelEditing) { Text("Cancel Edit") }
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
 
-                    OutlinedButton(
-                        onClick = viewModel::testProviderConnection,
-                        enabled = testState !is ConnectionTestState.Testing
-                    ) {
-                        if (testState is ConnectionTestState.Testing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
+                // Horizontal scrollable row of all 13 providers
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProviderType.entries.forEach { type ->
+                        val selected = form.providerType == type
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, if (selected) primary else primary.copy(alpha = 0.15f)),
+                            modifier = Modifier.clickable { viewModel.selectProviderType(type) }
+                        ) {
+                            Text(
+                                text = type.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Testing...")
-                        } else {
-                            Icon(Icons.Default.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Test Connection")
                         }
                     }
                 }
 
-                when (val result = testState) {
-                    is ConnectionTestState.Success -> {
-                        Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                GatewayInputField(
+                    label = "PROVIDER NAME",
+                    value = form.displayName,
+                    onValueChange = { v -> viewModel.updateForm { it.copy(displayName = v) } }
+                )
+
+                GatewayInputField(
+                    label = "API BASE URL (HTTPS)",
+                    value = form.baseUrl,
+                    onValueChange = { v -> viewModel.updateForm { it.copy(baseUrl = v) } }
+                )
+
+                if (UrlBuilder.isInsecureHttp(form.baseUrl)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = result.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "Warning: HTTP is unencrypted. Use HTTPS whenever possible.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StatusAmber
                         )
                     }
-                    is ConnectionTestState.Error -> {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = result.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    else -> Unit
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                GatewayInputField(
+                    label = "API ENDPOINT PATH",
+                    value = form.endpointPath,
+                    onValueChange = { v -> viewModel.updateForm { it.copy(endpointPath = v) } }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        GatewayInputField(
+                            label = "MODEL NAME (CUSTOMIZABLE)",
+                            value = form.modelName,
+                            onValueChange = { v -> viewModel.updateForm { it.copy(modelName = v) } }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::fetchModelsForForm,
+                        enabled = !state.fetchingModels && form.providerType != ProviderType.MOCK,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    ) {
+                        if (state.fetchingModels) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.CloudDownload, contentDescription = "Fetch Models", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                if (state.discoveredModels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.discoveredModels.take(20).forEach { modelId ->
+                            FilterChip(
+                                selected = form.modelName == modelId,
+                                onClick = { viewModel.updateForm { it.copy(modelName = modelId) } },
+                                label = { Text(modelId, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                GatewayInputField(
+                    label = "NEW API KEY (LEAVE BLANK TO KEEP SAVED KEY)",
+                    value = form.newApiKey,
+                    onValueChange = { v -> viewModel.updateForm { it.copy(newApiKey = v) } },
+                    isSecret = true
+                )
+
+                // Auth Method Chips (Matches Screenshot)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AuthMethod.entries.forEach { method ->
+                        val selected = form.authMethod == method
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.secondary else Color.Transparent
+                            ),
+                            modifier = Modifier.clickable { viewModel.selectAuthMethod(method) }
+                        ) {
+                            Text(
+                                text = method.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (form.authMethod != AuthMethod.NO_AUTH) {
+                    GatewayInputField(
+                        label = "AUTH HEADER / QUERY PARAM NAME",
+                        value = form.authHeaderOrParamName,
+                        onValueChange = { v -> viewModel.updateForm { it.copy(authHeaderOrParamName = v) } }
+                    )
+                }
+
+                GatewayInputField(
+                    label = "CUSTOM HEADERS (JSON)",
+                    value = form.customHeadersJson,
+                    onValueChange = { v -> viewModel.updateForm { it.copy(customHeadersJson = v) } }
+                )
+
+                GatewayInputField(
+                    label = "CUSTOM CONFIG (JSON)",
+                    value = form.customConfigJson,
+                    onValueChange = { v -> viewModel.updateForm { it.copy(customConfigJson = v) } }
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = viewModel::saveProviderProfile,
+                    border = BorderStroke(1.2.dp, primary),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text(
+                        text = if (form.editingProfileId != null) "UPDATE PROVIDER" else "SAVE PROVIDER",
+                        color = primary,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Security Note: Storing a provider API key on an Android device is only for local prototyping. Never ship a permanent secret inside an APK — route requests through your own backend proxy for production.",
+                    text = "Security: API keys are encrypted with Android Keystore AES-256-GCM outside SQLite. For production apps, route traffic through your own backend proxy instead of storing keys on-device.",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.tertiary
                 )
             }
 
-            // Voice & TTS Section
+            // 3. SAVED PROVIDER PROFILE CARDS (Matches Screenshot)
+            state.profiles.forEach { profile ->
+                val isActive = profile.id == state.settings.activeProviderId
+                val resolvedUrl = UrlBuilder.buildEndpointUrl(
+                    profile.baseUrl,
+                    profile.endpointPath,
+                    profile.modelName
+                ).getOrDefault(profile.baseUrl)
+                val maskedKey = state.maskedKeys[profile.id] ?: "None"
+                val isTesting = state.testingProfileId == profile.id
+
+                SavedProviderCard(
+                    profile = profile,
+                    isActive = isActive,
+                    resolvedEndpoint = resolvedUrl,
+                    maskedKey = maskedKey,
+                    isTesting = isTesting,
+                    onUseNow = { viewModel.useNow(profile.id) },
+                    onTest = { viewModel.testProfile(profile.id) },
+                    onEdit = { viewModel.startEditing(profile) },
+                    onToggleDisable = { viewModel.toggleEnabled(profile) },
+                    onSetDefault = { viewModel.setDefault(profile.id) },
+                    onToggleFallback = { viewModel.toggleFallback(profile.id) },
+                    onDeleteKey = { viewModel.deleteApiKey(profile.id) },
+                    onDeleteProfile = { viewModel.deleteProfile(profile.id) }
+                )
+            }
+
+            // 4. VOICE & TTS SECTION (Preserved)
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "VOICE & SPEECH",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = primary
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(text = "Speech Language", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(6.dp))
-
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     VoiceLanguage.entries.forEach { lang ->
                         FilterChip(
-                            selected = settings.voiceLanguage == lang,
+                            selected = state.settings.voiceLanguage == lang,
                             onClick = { viewModel.setVoiceLanguage(lang) },
                             label = { Text(lang.label) }
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "TTS Speech Rate", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = String.format(Locale.US, "%.2fx", settings.ttsSpeechRate),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Text("TTS Speech Rate", style = MaterialTheme.typography.bodyLarge)
+                    Text(String.format(Locale.US, "%.2fx", state.settings.ttsSpeechRate), color = primary)
                 }
                 Slider(
-                    value = settings.ttsSpeechRate,
+                    value = state.settings.ttsSpeechRate,
                     onValueChange = viewModel::setTtsSpeechRate,
                     valueRange = 0.5f..2.0f
                 )
-
                 Button(onClick = viewModel::testTtsVoice) {
                     Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
@@ -286,21 +449,17 @@ fun SettingsScreen(
                 }
             }
 
-            // Theme Section
+            // 5. VISUAL THEME SECTION (Preserved)
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "VISUAL THEME",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(10.dp))
+                Text("VISUAL THEME", style = MaterialTheme.typography.labelMedium, color = primary)
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ZenithThemeStyle.entries.forEach { style ->
                         FilterChip(
-                            selected = settings.themeStyle == style,
+                            selected = state.settings.themeStyle == style,
                             onClick = { viewModel.setThemeStyle(style) },
                             label = { Text(style.displayName) }
                         )
@@ -308,22 +467,201 @@ fun SettingsScreen(
                 }
             }
 
-            // App Information Section
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "APP INFORMATION",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ArchitectureModeButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(42.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.2.dp, if (selected) primary else Color.Transparent)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun GatewayInputField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    isSecret: Boolean = false
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        visualTransformation = if (isSecret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+    )
+}
+
+@Composable
+private fun SavedProviderCard(
+    profile: ProviderProfile,
+    isActive: Boolean,
+    resolvedEndpoint: String,
+    maskedKey: String,
+    isTesting: Boolean,
+    onUseNow: () -> Unit,
+    onTest: () -> Unit,
+    onEdit: () -> Unit,
+    onToggleDisable: () -> Unit,
+    onSetDefault: () -> Unit,
+    onToggleFallback: () -> Unit,
+    onDeleteKey: () -> Unit,
+    onDeleteProfile: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val statusColor = when {
+        !profile.enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        profile.connectionStatus == ConnectionStatus.CONNECTED -> StatusGreen
+        profile.connectionStatus == ConnectionStatus.UNTESTED -> StatusAmber
+        else -> MaterialTheme.colorScheme.error
+    }
+
+    val titleSuffix = buildString {
+        if (isActive) append(" [ACTIVE]")
+        if (profile.isDefault) append(" • DEFAULT")
+        if (profile.fallbackPriority > 0) append(" • FB#${profile.fallbackPriority}")
+        if (!profile.enabled) append(" [DISABLED]")
+    }
+
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (isActive) primary.copy(alpha = 0.7f) else primary.copy(alpha = 0.22f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "ZENITH • v1.2.0 (DeepSeek Brain)", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Think. Assist. Automate.\nArchitecture: Jetpack Compose, Material 3, MVVM, Room SQLite, OkHttp, Coroutines & Flow.",
-                    style = MaterialTheme.typography.bodyMedium
+                    text = "${profile.displayName}$titleSuffix",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (isTesting) "TESTING..." else profile.connectionStatus.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = statusColor,
+                fontWeight = FontWeight.Bold
+            )
         }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "${profile.providerType.displayName} • ${profile.connectionMode.badgeLabel} • Model: ${profile.modelName.ifBlank { "None" }}",
+            style = MaterialTheme.typography.labelMedium,
+            color = primary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Endpoint: $resolvedEndpoint | Key: $maskedKey",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (!profile.lastStatusDetail.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = profile.lastStatusDetail,
+                style = MaterialTheme.typography.labelMedium,
+                color = statusColor
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Row 1 Action Pills: USE NOW | TEST | EDIT | DISABLE
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ActionPill("USE NOW", primary, onUseNow)
+            ActionPill(if (isTesting) "..." else "TEST", MaterialTheme.colorScheme.secondary, onTest)
+            ActionPill("EDIT", MaterialTheme.colorScheme.onSurface, onEdit)
+            ActionPill(if (profile.enabled) "DISABLE" else "ENABLE", StatusAmber, onToggleDisable)
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Row 2 Action Pills: SET DEFAULT | FALLBACK | DEL KEY | DELETE
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ActionPill("SET DEFAULT", MaterialTheme.colorScheme.onSurfaceVariant, onSetDefault)
+            ActionPill(
+                if (profile.fallbackPriority > 0) "FB #${profile.fallbackPriority}" else "FALLBACK",
+                if (profile.fallbackPriority > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                onToggleFallback
+            )
+            ActionPill("DEL KEY", StatusAmber, onDeleteKey)
+            ActionPill("DELETE", MaterialTheme.colorScheme.error, onDeleteProfile)
+        }
+    }
+}
+
+@Composable
+private fun ActionPill(
+    label: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = accent,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
     }
 }

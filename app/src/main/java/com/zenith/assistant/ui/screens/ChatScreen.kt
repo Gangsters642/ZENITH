@@ -64,7 +64,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.zenith.assistant.domain.model.AIProviderType
 import com.zenith.assistant.domain.model.ChatMessage
 import com.zenith.assistant.domain.model.MessageSender
 import com.zenith.assistant.viewmodel.ChatViewModel
@@ -83,22 +82,12 @@ fun ChatScreen(
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            viewModel.startVoiceInput()
-        }
+        if (granted) viewModel.startVoiceInput()
     }
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.lastIndex)
-        }
-    }
-
-    val providerSubtitle = when (state.settings.providerType) {
-        AIProviderType.MOCK -> state.settings.providerType.displayName
-        AIProviderType.DEEPSEEK -> {
-            val model = state.settings.modelName.ifBlank { "Model not set" }
-            "DeepSeek AI • $model"
         }
     }
 
@@ -190,7 +179,7 @@ fun ChatScreen(
                     Column {
                         Text("ZENITH Chat", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = providerSubtitle,
+                            text = state.activeProviderLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -200,10 +189,7 @@ fun ChatScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
@@ -224,15 +210,10 @@ fun ChatScreen(
                         }
                     }
                     IconButton(onClick = viewModel::clearConversation) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Clear Conversation"
-                        )
+                        Icon(Icons.Default.DeleteOutline, contentDescription = "Clear Conversation")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         }
     ) { innerPadding ->
@@ -265,9 +246,7 @@ fun ChatScreen(
                                 Text("Undo", color = MaterialTheme.colorScheme.error)
                             }
                         }
-                        TextButton(onClick = viewModel::dismissMemoryNotice) {
-                            Text("OK")
-                        }
+                        TextButton(onClick = viewModel::dismissMemoryNotice) { Text("OK") }
                     }
                 }
             }
@@ -359,11 +338,8 @@ fun ChatScreen(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
-                            if (hasPermission) {
-                                viewModel.startVoiceInput()
-                            } else {
-                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
+                            if (hasPermission) viewModel.startVoiceInput()
+                            else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
                     modifier = Modifier
@@ -421,19 +397,15 @@ fun ChatScreen(
                             .size(46.dp)
                             .clip(CircleShape)
                             .background(
-                                if (state.inputText.isNotBlank())
-                                    MaterialTheme.colorScheme.primary
-                                else
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                if (state.inputText.isNotBlank()) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant
                             )
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send",
-                            tint = if (state.inputText.isNotBlank())
-                                MaterialTheme.colorScheme.onPrimary
-                            else
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (state.inputText.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -488,16 +460,10 @@ private fun ChatBubble(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = message.timestamp,
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Text(text = message.timestamp, style = MaterialTheme.typography.labelMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!message.isError) {
-                            IconButton(
-                                onClick = onSaveMemoryClick,
-                                modifier = Modifier.size(26.dp)
-                            ) {
+                            IconButton(onClick = onSaveMemoryClick, modifier = Modifier.size(26.dp)) {
                                 Icon(
                                     imageVector = Icons.Default.BookmarkAdd,
                                     contentDescription = "Save to Memory Vault",
@@ -508,10 +474,7 @@ private fun ChatBubble(
                         }
                         if (!isUser && !message.isError) {
                             Spacer(modifier = Modifier.width(4.dp))
-                            IconButton(
-                                onClick = onSpeakClick,
-                                modifier = Modifier.size(26.dp)
-                            ) {
+                            IconButton(onClick = onSpeakClick, modifier = Modifier.size(26.dp)) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                     contentDescription = "Speak Response",

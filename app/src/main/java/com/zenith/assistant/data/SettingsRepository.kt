@@ -3,12 +3,13 @@ package com.zenith.assistant.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.zenith.assistant.domain.model.AIProviderType
 import com.zenith.assistant.domain.model.AppSettings
+import com.zenith.assistant.domain.model.ConnectionMode
 import com.zenith.assistant.domain.model.VoiceLanguage
 import com.zenith.assistant.domain.model.ZenithThemeStyle
 import kotlinx.coroutines.flow.Flow
@@ -21,10 +22,9 @@ private val Context.zenithDataStore: DataStore<Preferences> by preferencesDataSt
 class SettingsRepository(private val context: Context) {
 
     private object Keys {
-        val PROVIDER_TYPE = stringPreferencesKey("provider_type")
-        val API_ENDPOINT = stringPreferencesKey("api_endpoint")
-        val MODEL_NAME = stringPreferencesKey("model_name")
-        val API_KEY = stringPreferencesKey("api_key")
+        val ACTIVE_PROVIDER_ID = stringPreferencesKey("active_provider_id")
+        val CONNECTION_MODE = stringPreferencesKey("connection_mode")
+        val FALLBACK_ENABLED = booleanPreferencesKey("fallback_enabled")
         val VOICE_LANGUAGE = stringPreferencesKey("voice_language")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val THEME_STYLE = stringPreferencesKey("theme_style")
@@ -44,10 +44,9 @@ class SettingsRepository(private val context: Context) {
         context.zenithDataStore.edit { prefs ->
             val current = readFromPrefs(prefs)
             val updated = transform(current)
-            prefs[Keys.PROVIDER_TYPE] = updated.providerType.name
-            prefs[Keys.API_ENDPOINT] = updated.apiEndpoint.trim()
-            prefs[Keys.MODEL_NAME] = updated.modelName.trim()
-            prefs[Keys.API_KEY] = updated.apiKey.trim()
+            prefs[Keys.ACTIVE_PROVIDER_ID] = updated.activeProviderId
+            prefs[Keys.CONNECTION_MODE] = updated.connectionMode.name
+            prefs[Keys.FALLBACK_ENABLED] = updated.fallbackEnabled
             prefs[Keys.VOICE_LANGUAGE] = updated.voiceLanguage.name
             prefs[Keys.TTS_SPEECH_RATE] = updated.ttsSpeechRate.coerceIn(0.5f, 2.0f)
             prefs[Keys.THEME_STYLE] = updated.themeStyle.name
@@ -55,16 +54,12 @@ class SettingsRepository(private val context: Context) {
     }
 
     private fun readFromPrefs(prefs: Preferences): AppSettings {
-        val storedProvider = prefs[Keys.PROVIDER_TYPE]
-        val provider = when (storedProvider) {
-            "API", "DEEPSEEK" -> AIProviderType.DEEPSEEK
-            else -> AIProviderType.MOCK
-        }
         return AppSettings(
-            providerType = provider,
-            apiEndpoint = prefs[Keys.API_ENDPOINT] ?: "",
-            modelName = prefs[Keys.MODEL_NAME] ?: "",
-            apiKey = prefs[Keys.API_KEY] ?: "",
+            activeProviderId = prefs[Keys.ACTIVE_PROVIDER_ID] ?: "",
+            connectionMode = prefs[Keys.CONNECTION_MODE]
+                ?.let { runCatching { ConnectionMode.valueOf(it) }.getOrNull() }
+                ?: ConnectionMode.DIRECT_API,
+            fallbackEnabled = prefs[Keys.FALLBACK_ENABLED] ?: false,
             voiceLanguage = prefs[Keys.VOICE_LANGUAGE]
                 ?.let { runCatching { VoiceLanguage.valueOf(it) }.getOrNull() }
                 ?: VoiceLanguage.ENGLISH_US,

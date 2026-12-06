@@ -2,9 +2,10 @@ package com.zenith.assistant.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zenith.assistant.data.ProviderRepository
 import com.zenith.assistant.data.SettingsRepository
-import com.zenith.assistant.domain.model.AIProviderType
 import com.zenith.assistant.domain.model.AppSettings
+import com.zenith.assistant.domain.model.ProviderProtocol
 import com.zenith.assistant.domain.model.VoiceOrbState
 import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.speech.TextToSpeechManager
@@ -12,11 +13,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 
 data class HomeUiState(
     val greeting: String = "Welcome back",
-    val aiStatusText: String = "Online • Mock Mode",
+    val aiStatusText: String = "Offline • Mock Mode",
     val orbState: VoiceOrbState = VoiceOrbState.IDLE,
     val memoryCount: Int = 0,
     val settings: AppSettings = AppSettings()
@@ -24,23 +26,32 @@ data class HomeUiState(
 
 class HomeViewModel(
     settingsRepository: SettingsRepository,
+    private val providerRepository: ProviderRepository,
     memoryManager: MemoryManager,
     private val ttsManager: TextToSpeechManager
 ) : ViewModel() {
 
+    init {
+        viewModelScope.launch { providerRepository.ensureSeeded() }
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         settingsRepository.settingsFlow,
+        providerRepository.profilesFlow,
         ttsManager.isSpeaking,
         memoryManager.observeMemoryCount()
-    ) { settings, isSpeaking, memCount ->
-        val statusLabel = when (settings.providerType) {
-            AIProviderType.MOCK -> "Offline • Mock Mode"
-            AIProviderType.DEEPSEEK -> if (settings.isDeepSeekConfigured()) {
-                "Online • DeepSeek (${settings.modelName})"
-            } else {
-                "DeepSeek • Setup Required"
-            }
+    ) { settings, profiles, isSpeaking, memCount ->
+        val enabled = profiles.filter { it.enabled }
+        val active = enabled.firstOrNull { it.id == settings.activeProviderId }
+            ?: enabled.firstOrNull { it.isDefault }
+            ?: enabled.firstOrNull()
+
+        val statusLabel = when {
+            active == null -> "No Provider Enabled"
+            active.providerType.protocol == ProviderProtocol.MOCK_OFFLINE -> "Offline • Mock Mode"
+            else -> "${active.displayName} • ${active.modelName.ifBlank { "No Model" }}"
         }
+
         HomeUiState(
             greeting = computeGreeting(),
             aiStatusText = statusLabel,

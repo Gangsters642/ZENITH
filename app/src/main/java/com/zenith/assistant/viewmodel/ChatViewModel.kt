@@ -3,11 +3,13 @@ package com.zenith.assistant.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zenith.assistant.data.ChatRepository
+import com.zenith.assistant.data.ProviderRepository
 import com.zenith.assistant.data.SettingsRepository
 import com.zenith.assistant.domain.model.AppSettings
 import com.zenith.assistant.domain.model.ChatMessage
 import com.zenith.assistant.domain.model.Conversation
 import com.zenith.assistant.domain.model.MemoryCategory
+import com.zenith.assistant.domain.model.ProviderProfile
 import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.speech.SpeechRecognitionManager
 import com.zenith.assistant.speech.SpeechRecognitionState
@@ -25,6 +27,7 @@ data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val conversations: List<Conversation> = emptyList(),
     val activeConversationId: String? = null,
+    val activeProviderLabel: String = "Mock / Offline",
     val inputText: String = "",
     val isLoading: Boolean = false,
     val isListening: Boolean = false,
@@ -37,6 +40,7 @@ data class ChatUiState(
 
 class ChatViewModel(
     private val chatRepository: ChatRepository,
+    private val providerRepository: ProviderRepository,
     private val memoryManager: MemoryManager,
     settingsRepository: SettingsRepository,
     private val speechManager: SpeechRecognitionManager,
@@ -52,6 +56,7 @@ class ChatViewModel(
 
     init {
         viewModelScope.launch {
+            providerRepository.ensureSeeded()
             chatRepository.ensureActiveConversation()
         }
     }
@@ -60,6 +65,7 @@ class ChatViewModel(
         chatRepository.messages,
         chatRepository.conversations,
         chatRepository.activeConversationId,
+        providerRepository.profilesFlow,
         inputText,
         isLoading,
         speechManager.state,
@@ -74,19 +80,32 @@ class ChatViewModel(
         @Suppress("UNCHECKED_CAST")
         val conversations = values[1] as List<Conversation>
         val activeConvId = values[2] as String?
-        val text = values[3] as String
-        val loading = values[4] as Boolean
-        val speechState = values[5] as SpeechRecognitionState
-        val speaking = values[6] as Boolean
-        val settings = values[7] as AppSettings
-        val error = values[8] as String?
-        val notice = values[9] as String?
-        val savedId = values[10] as String?
+        @Suppress("UNCHECKED_CAST")
+        val profiles = values[3] as List<ProviderProfile>
+        val text = values[4] as String
+        val loading = values[5] as Boolean
+        val speechState = values[6] as SpeechRecognitionState
+        val speaking = values[7] as Boolean
+        val settings = values[8] as AppSettings
+        val error = values[9] as String?
+        val notice = values[10] as String?
+        val savedId = values[11] as String?
+
+        val enabled = profiles.filter { it.enabled }
+        val active = enabled.firstOrNull { it.id == settings.activeProviderId }
+            ?: enabled.firstOrNull { it.isDefault }
+            ?: enabled.firstOrNull()
+        val providerLabel = if (active == null) {
+            "No Active Provider"
+        } else {
+            "${active.displayName} • ${active.modelName.ifBlank { "No Model" }}"
+        }
 
         ChatUiState(
             messages = messages,
             conversations = conversations,
             activeConversationId = activeConvId,
+            activeProviderLabel = providerLabel,
             inputText = text,
             isLoading = loading,
             isListening = speechState.isListening,
@@ -120,8 +139,9 @@ class ChatViewModel(
                 val result = chatRepository.sendMessage(text, uiState.value.settings)
                 result.fold(
                     onSuccess = { outcome ->
-                        if (outcome.memoryNotice != null) {
-                            memoryNotice.value = outcome.memoryNotice
+                        val notice = listOfNotNull(outcome.fallbackNotice, outcome.memoryNotice).joinToString(" | ")
+                        if (notice.isNotBlank()) {
+                            memoryNotice.value = notice
                             lastAutoSavedMemoryId.value = outcome.autoSavedMemoryId
                         }
                     },
@@ -188,30 +208,22 @@ class ChatViewModel(
     }
 
     fun deleteConversation(conversationId: String) {
-        viewModelScope.launch {
-            chatRepository.deleteConversation(conversationId)
-        }
+        viewModelScope.launch { chatRepository.deleteConversation(conversationId) }
     }
 
     fun startVoiceInput() {
         val languageTag = uiState.value.settings.voiceLanguage.localeTag
-        speechManager.startListening(languageTag) { spokenText ->
-            inputText.value = spokenText
-        }
+        speechManager.startListening(languageTag) { spokenText -> inputText.value = spokenText }
     }
 
-    fun stopVoiceInput() {
-        speechManager.stopListening()
-    }
+    fun stopVoiceInput() = speechManager.stopListening()
 
     fun speakMessage(text: String) {
         val settings = uiState.value.settings
         ttsManager.speak(text, settings.voiceLanguage.localeTag, settings.ttsSpeechRate)
     }
 
-    fun stopSpeaking() {
-        ttsManager.stop()
-    }
+    fun stopSpeaking() = ttsManager.stop()
 
     fun clearConversation() {
         cancelGeneration()

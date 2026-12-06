@@ -14,12 +14,14 @@ class ZenithViewModelFactory(
             modelClass.isAssignableFrom(HomeViewModel::class.java) ->
                 HomeViewModel(
                     container.settingsRepository,
+                    container.providerRepository,
                     container.memoryManager,
                     container.textToSpeechManager
                 ) as T
             modelClass.isAssignableFrom(ChatViewModel::class.java) ->
                 ChatViewModel(
                     container.chatRepository,
+                    container.providerRepository,
                     container.memoryManager,
                     container.settingsRepository,
                     container.speechRecognitionManager,
@@ -37,7 +39,8 @@ class ZenithViewModelFactory(
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
                 SettingsViewModel(
                     container.settingsRepository,
-                    container.aiProviderRouter,
+                    container.providerRepository,
+                    container.aiGatewayManager,
                     container.textToSpeechManager
                 ) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

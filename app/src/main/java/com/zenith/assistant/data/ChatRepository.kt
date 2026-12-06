@@ -30,7 +30,8 @@ import kotlinx.coroutines.sync.withLock
 data class SendMessageOutcome(
     val aiMessage: ChatMessage,
     val memoryNotice: String? = null,
-    val autoSavedMemoryId: String? = null
+    val autoSavedMemoryId: String? = null,
+    val fallbackNotice: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -114,13 +115,10 @@ class ChatRepository(
             conversationDao.touchConversation(convId, now)
         }
 
-        // Preserve Phase 2 local memory extraction & forget controls
         var memoryNotice: String? = null
         var autoSavedId: String? = null
         when (val extracted = memoryExtractor.analyzeUserMessage(cleaned)) {
-            is ExtractionResult.BlockedSensitive -> {
-                memoryNotice = extracted.reason
-            }
+            is ExtractionResult.BlockedSensitive -> memoryNotice = extracted.reason
             is ExtractionResult.ForgetRequest -> {
                 val removed = memoryManager.forgetMatching(extracted.targetQuery)
                 memoryNotice = if (removed > 0) "Forgot $removed matching memory item(s)."
@@ -171,7 +169,14 @@ class ChatRepository(
                 )
                 conversationDao.insertMessage(MessageEntity.fromDomain(aiMessage))
                 conversationDao.touchConversation(convId, aiMessage.createdAt)
-                Result.success(SendMessageOutcome(aiMessage, memoryNotice, autoSavedId))
+                Result.success(
+                    SendMessageOutcome(
+                        aiMessage = aiMessage,
+                        memoryNotice = memoryNotice,
+                        autoSavedMemoryId = autoSavedId,
+                        fallbackNotice = aiResponse.fallbackReason
+                    )
+                )
             },
             onFailure = { error ->
                 val errorText = error.localizedMessage ?: "Unable to reach AI provider."
