@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zenith.assistant.domain.model.AIProviderType
 import com.zenith.assistant.domain.model.ChatMessage
 import com.zenith.assistant.domain.model.MessageSender
 import com.zenith.assistant.viewmodel.ChatViewModel
@@ -90,6 +91,14 @@ fun ChatScreen(
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.lastIndex)
+        }
+    }
+
+    val providerSubtitle = when (state.settings.providerType) {
+        AIProviderType.MOCK -> state.settings.providerType.displayName
+        AIProviderType.DEEPSEEK -> {
+            val model = state.settings.modelName.ifBlank { "Model not set" }
+            "DeepSeek AI • $model"
         }
     }
 
@@ -181,9 +190,11 @@ fun ChatScreen(
                     Column {
                         Text("ZENITH Chat", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = state.settings.providerType.displayName,
+                            text = providerSubtitle,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -231,7 +242,6 @@ fun ChatScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            // Memory Saved / Forget Notice Banner
             if (state.memoryNotice != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -262,7 +272,6 @@ fun ChatScreen(
                 }
             }
 
-            // Error Banner
             if (state.errorMessage != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
@@ -288,7 +297,6 @@ fun ChatScreen(
                 }
             }
 
-            // Messages List
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -309,25 +317,32 @@ fun ChatScreen(
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "ZENITH is thinking...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "ZENITH is thinking...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            TextButton(onClick = viewModel::cancelGeneration) {
+                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }
             }
 
-            // Input Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -384,27 +399,43 @@ fun ChatScreen(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                IconButton(
-                    onClick = viewModel::sendMessage,
-                    enabled = state.inputText.isNotBlank() && !state.isLoading,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (state.inputText.isNotBlank() && !state.isLoading)
-                                MaterialTheme.colorScheme.primary
-                            else
-                                MaterialTheme.colorScheme.surfaceVariant
+                if (state.isLoading) {
+                    IconButton(
+                        onClick = viewModel::cancelGeneration,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.2f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = "Cancel Request",
+                            tint = MaterialTheme.colorScheme.error
                         )
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send",
-                        tint = if (state.inputText.isNotBlank() && !state.isLoading)
-                            MaterialTheme.colorScheme.onPrimary
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    }
+                } else {
+                    IconButton(
+                        onClick = viewModel::sendMessage,
+                        enabled = state.inputText.isNotBlank(),
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (state.inputText.isNotBlank())
+                                    MaterialTheme.colorScheme.primary
+                                else
+                                    MaterialTheme.colorScheme.surfaceVariant
+                            )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send",
+                            tint = if (state.inputText.isNotBlank())
+                                MaterialTheme.colorScheme.onPrimary
+                            else
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

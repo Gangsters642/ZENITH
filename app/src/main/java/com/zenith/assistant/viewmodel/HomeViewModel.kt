@@ -34,8 +34,12 @@ class HomeViewModel(
         memoryManager.observeMemoryCount()
     ) { settings, isSpeaking, memCount ->
         val statusLabel = when (settings.providerType) {
-            AIProviderType.MOCK -> "Online • Mock Mode"
-            AIProviderType.API -> if (settings.apiKey.isNotBlank()) "Online • API Connected" else "API Mode • Key Missing"
+            AIProviderType.MOCK -> "Offline • Mock Mode"
+            AIProviderType.DEEPSEEK -> if (settings.isDeepSeekConfigured()) {
+                "Online • DeepSeek (${settings.modelName})"
+            } else {
+                "DeepSeek • Setup Required"
+            }
         }
         HomeUiState(
             greeting = computeGreeting(),

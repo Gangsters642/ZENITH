@@ -38,49 +38,40 @@ class SettingsRepository(private val context: Context) {
                 throw exception
             }
         }
-        .map { prefs ->
-            AppSettings(
-                providerType = prefs[Keys.PROVIDER_TYPE]
-                    ?.let { runCatching { AIProviderType.valueOf(it) }.getOrNull() }
-                    ?: AIProviderType.MOCK,
-                apiEndpoint = prefs[Keys.API_ENDPOINT] ?: "https://api.openai.com/v1/chat/completions",
-                modelName = prefs[Keys.MODEL_NAME] ?: "gpt-4o-mini",
-                apiKey = prefs[Keys.API_KEY] ?: "",
-                voiceLanguage = prefs[Keys.VOICE_LANGUAGE]
-                    ?.let { runCatching { VoiceLanguage.valueOf(it) }.getOrNull() }
-                    ?: VoiceLanguage.ENGLISH_US,
-                ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
-                themeStyle = prefs[Keys.THEME_STYLE]
-                    ?.let { runCatching { ZenithThemeStyle.valueOf(it) }.getOrNull() }
-                    ?: ZenithThemeStyle.NEON_CYAN
-            )
-        }
+        .map { prefs -> readFromPrefs(prefs) }
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         context.zenithDataStore.edit { prefs ->
-            val current = AppSettings(
-                providerType = prefs[Keys.PROVIDER_TYPE]
-                    ?.let { runCatching { AIProviderType.valueOf(it) }.getOrNull() }
-                    ?: AIProviderType.MOCK,
-                apiEndpoint = prefs[Keys.API_ENDPOINT] ?: "https://api.openai.com/v1/chat/completions",
-                modelName = prefs[Keys.MODEL_NAME] ?: "gpt-4o-mini",
-                apiKey = prefs[Keys.API_KEY] ?: "",
-                voiceLanguage = prefs[Keys.VOICE_LANGUAGE]
-                    ?.let { runCatching { VoiceLanguage.valueOf(it) }.getOrNull() }
-                    ?: VoiceLanguage.ENGLISH_US,
-                ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
-                themeStyle = prefs[Keys.THEME_STYLE]
-                    ?.let { runCatching { ZenithThemeStyle.valueOf(it) }.getOrNull() }
-                    ?: ZenithThemeStyle.NEON_CYAN
-            )
+            val current = readFromPrefs(prefs)
             val updated = transform(current)
             prefs[Keys.PROVIDER_TYPE] = updated.providerType.name
-            prefs[Keys.API_ENDPOINT] = updated.apiEndpoint
-            prefs[Keys.MODEL_NAME] = updated.modelName
-            prefs[Keys.API_KEY] = updated.apiKey
+            prefs[Keys.API_ENDPOINT] = updated.apiEndpoint.trim()
+            prefs[Keys.MODEL_NAME] = updated.modelName.trim()
+            prefs[Keys.API_KEY] = updated.apiKey.trim()
             prefs[Keys.VOICE_LANGUAGE] = updated.voiceLanguage.name
             prefs[Keys.TTS_SPEECH_RATE] = updated.ttsSpeechRate.coerceIn(0.5f, 2.0f)
             prefs[Keys.THEME_STYLE] = updated.themeStyle.name
         }
+    }
+
+    private fun readFromPrefs(prefs: Preferences): AppSettings {
+        val storedProvider = prefs[Keys.PROVIDER_TYPE]
+        val provider = when (storedProvider) {
+            "API", "DEEPSEEK" -> AIProviderType.DEEPSEEK
+            else -> AIProviderType.MOCK
+        }
+        return AppSettings(
+            providerType = provider,
+            apiEndpoint = prefs[Keys.API_ENDPOINT] ?: "",
+            modelName = prefs[Keys.MODEL_NAME] ?: "",
+            apiKey = prefs[Keys.API_KEY] ?: "",
+            voiceLanguage = prefs[Keys.VOICE_LANGUAGE]
+                ?.let { runCatching { VoiceLanguage.valueOf(it) }.getOrNull() }
+                ?: VoiceLanguage.ENGLISH_US,
+            ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
+            themeStyle = prefs[Keys.THEME_STYLE]
+                ?.let { runCatching { ZenithThemeStyle.valueOf(it) }.getOrNull() }
+                ?: ZenithThemeStyle.NEON_CYAN
+        )
     }
 }

@@ -12,6 +12,8 @@ import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.speech.SpeechRecognitionManager
 import com.zenith.assistant.speech.SpeechRecognitionState
 import com.zenith.assistant.speech.TextToSpeechManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +48,7 @@ class ChatViewModel(
     private val localError = MutableStateFlow<String?>(null)
     private val memoryNotice = MutableStateFlow<String?>(null)
     private val lastAutoSavedMemoryId = MutableStateFlow<String?>(null)
+    private var activeSendJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -112,21 +115,33 @@ class ChatViewModel(
         localError.value = null
         isLoading.value = true
 
-        viewModelScope.launch {
-            val result = chatRepository.sendMessage(text, uiState.value.settings)
-            isLoading.value = false
-            result.fold(
-                onSuccess = { outcome ->
-                    if (outcome.memoryNotice != null) {
-                        memoryNotice.value = outcome.memoryNotice
-                        lastAutoSavedMemoryId.value = outcome.autoSavedMemoryId
+        activeSendJob = viewModelScope.launch {
+            try {
+                val result = chatRepository.sendMessage(text, uiState.value.settings)
+                result.fold(
+                    onSuccess = { outcome ->
+                        if (outcome.memoryNotice != null) {
+                            memoryNotice.value = outcome.memoryNotice
+                            lastAutoSavedMemoryId.value = outcome.autoSavedMemoryId
+                        }
+                    },
+                    onFailure = { err ->
+                        localError.value = err.localizedMessage ?: "Failed to get a response."
                     }
-                },
-                onFailure = { err ->
-                    localError.value = err.localizedMessage ?: "Failed to get a response."
-                }
-            )
+                )
+            } catch (_: CancellationException) {
+                localError.value = "Request cancelled."
+            } finally {
+                isLoading.value = false
+                activeSendJob = null
+            }
         }
+    }
+
+    fun cancelGeneration() {
+        activeSendJob?.cancel()
+        activeSendJob = null
+        isLoading.value = false
     }
 
     fun saveMessageToMemory(content: String) {
@@ -157,6 +172,7 @@ class ChatViewModel(
     }
 
     fun startNewConversation() {
+        cancelGeneration()
         viewModelScope.launch {
             ttsManager.stop()
             chatRepository.createNewConversation()
@@ -164,6 +180,7 @@ class ChatViewModel(
     }
 
     fun openConversation(conversationId: String) {
+        cancelGeneration()
         viewModelScope.launch {
             ttsManager.stop()
             chatRepository.openConversation(conversationId)
@@ -197,6 +214,7 @@ class ChatViewModel(
     }
 
     fun clearConversation() {
+        cancelGeneration()
         viewModelScope.launch {
             ttsManager.stop()
             chatRepository.clearCurrentConversation()

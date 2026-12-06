@@ -1,6 +1,7 @@
 package com.zenith.assistant.data
 
 import com.zenith.assistant.ai.AIProvider
+import com.zenith.assistant.ai.AIRequest
 import com.zenith.assistant.data.local.ConversationDao
 import com.zenith.assistant.data.local.ConversationEntity
 import com.zenith.assistant.data.local.MessageEntity
@@ -13,6 +14,7 @@ import com.zenith.assistant.memory.ExtractionResult
 import com.zenith.assistant.memory.MemoryExtractor
 import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.memory.SaveOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +38,8 @@ class ChatRepository(
     private val aiProvider: AIProvider,
     private val conversationDao: ConversationDao,
     private val memoryManager: MemoryManager,
-    private val memoryExtractor: MemoryExtractor = MemoryExtractor()
+    private val memoryExtractor: MemoryExtractor = MemoryExtractor(),
+    private val injectMemoryIntoPrompt: Boolean = false
 ) {
     private val initMutex = Mutex()
     private val _activeConversationId = MutableStateFlow<String?>(null)
@@ -111,7 +114,7 @@ class ChatRepository(
             conversationDao.touchConversation(convId, now)
         }
 
-        // Safe automatic memory extraction / forget handling
+        // Preserve Phase 2 local memory extraction & forget controls
         var memoryNotice: String? = null
         var autoSavedId: String? = null
         when (val extracted = memoryExtractor.analyzeUserMessage(cleaned)) {
@@ -139,16 +142,30 @@ class ChatRepository(
             ExtractionResult.None -> Unit
         }
 
-        // Retrieve bounded relevant memories before calling AI provider
-        val relevantMemories: List<MemoryItem> = memoryManager.retrieveRelevantContext(cleaned, maxItems = 6)
-        val fullHistory = conversationDao.getMessages(convId).map { it.toDomain() }
+        val relevantMemories: List<MemoryItem> = if (injectMemoryIntoPrompt) {
+            memoryManager.retrieveRelevantContext(cleaned, maxItems = 6)
+        } else {
+            emptyList()
+        }
 
-        val result = aiProvider.generateReply(fullHistory, settings, relevantMemories)
+        val fullHistory = conversationDao.getMessages(convId).map { it.toDomain() }
+        val aiRequest = AIRequest(
+            conversation = fullHistory,
+            settings = settings,
+            memoryContext = relevantMemories
+        )
+
+        val result = try {
+            aiProvider.generateReply(aiRequest)
+        } catch (ce: CancellationException) {
+            throw ce
+        }
+
         return result.fold(
-            onSuccess = { replyText ->
+            onSuccess = { aiResponse ->
                 val aiMessage = ChatMessage(
                     conversationId = convId,
-                    content = replyText,
+                    content = aiResponse.text,
                     sender = MessageSender.AI,
                     createdAt = System.currentTimeMillis()
                 )
@@ -188,7 +205,7 @@ class ChatRepository(
     private suspend fun insertWelcomeMessage(conversationId: String) {
         val welcome = ChatMessage(
             conversationId = conversationId,
-            content = "Welcome to ZENITH. I am online with local persistent memory. Type a message or tap the microphone to talk.",
+            content = "Welcome to ZENITH. Type a message or tap the microphone to talk.",
             sender = MessageSender.AI
         )
         conversationDao.insertMessage(MessageEntity.fromDomain(welcome))

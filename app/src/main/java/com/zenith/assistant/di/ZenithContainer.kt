@@ -2,7 +2,7 @@ package com.zenith.assistant.di
 
 import android.content.Context
 import com.zenith.assistant.ai.AIProviderRouter
-import com.zenith.assistant.ai.ApiAIProvider
+import com.zenith.assistant.ai.DeepSeekAIProvider
 import com.zenith.assistant.ai.MockAIProvider
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.SettingsRepository
@@ -17,16 +17,22 @@ class ZenithContainer(appContext: Context) {
     val settingsRepository = SettingsRepository(appContext)
 
     private val mockAIProvider = MockAIProvider()
-    private val apiAIProvider = ApiAIProvider()
-    private val aiProviderRouter = AIProviderRouter(mockAIProvider, apiAIProvider)
+    private val deepSeekAIProvider = DeepSeekAIProvider()
+    val aiProviderRouter = AIProviderRouter(
+        mockProvider = mockAIProvider,
+        deepSeekProvider = deepSeekAIProvider
+    )
 
     val memoryExtractor = MemoryExtractor()
     val memoryManager = MemoryManager(database.memoryDao(), memoryExtractor)
+
+    // Memory injection into AI prompt stays disabled until DeepSeek brain is verified on-device
     val chatRepository = ChatRepository(
         aiProvider = aiProviderRouter,
         conversationDao = database.conversationDao(),
         memoryManager = memoryManager,
-        memoryExtractor = memoryExtractor
+        memoryExtractor = memoryExtractor,
+        injectMemoryIntoPrompt = false
     )
 
     val speechRecognitionManager = SpeechRecognitionManager(appContext)

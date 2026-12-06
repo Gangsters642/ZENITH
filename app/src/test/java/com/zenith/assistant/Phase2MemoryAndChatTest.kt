@@ -155,7 +155,6 @@ class Phase2MemoryAndChatTest {
         val convId = repo.ensureActiveConversation()
         repo.sendMessage("Hello Zenith", AppSettings()).getOrThrow()
 
-        // Simulate app restart with a fresh ChatRepository reading the same DAO
         val restartedRepo = ChatRepository(MockAIProvider(simulatedDelayMs = 0), convDao, manager)
         val restoredId = restartedRepo.ensureActiveConversation()
         assertEquals(convId, restoredId)
@@ -167,23 +166,22 @@ class Phase2MemoryAndChatTest {
     }
 
     @Test
-    fun memoryExtractionAndRetrievalInfluenceChatReply() = runTest {
+    fun memoryExtractionAndRetrievalHookWorksWhenEnabled() = runTest {
         val memDao = InMemoryMemoryDao()
         val convDao = InMemoryConversationDao()
         val manager = MemoryManager(memDao)
-        val repo = ChatRepository(MockAIProvider(simulatedDelayMs = 0), convDao, manager)
+        val repo = ChatRepository(
+            aiProvider = MockAIProvider(simulatedDelayMs = 0),
+            conversationDao = convDao,
+            memoryManager = manager,
+            injectMemoryIntoPrompt = true
+        )
 
-        // Works even when memory DB starts completely empty
         assertTrue(memDao.getAllMemories().isEmpty())
-
         val firstOutcome = repo.sendMessage("My preferred language is Hinglish.", AppSettings()).getOrThrow()
         assertNotNull(firstOutcome.autoSavedMemoryId)
 
         val secondOutcome = repo.sendMessage("Explain Android Accessibility", AppSettings()).getOrThrow()
-        assertTrue(
-            "Expected Hinglish-influenced reply, got: ${secondOutcome.aiMessage.content}",
-            secondOutcome.aiMessage.content.contains("Hinglish", ignoreCase = true) ||
-                secondOutcome.aiMessage.content.contains("samajh gaya", ignoreCase = true)
-        )
+        assertTrue(secondOutcome.aiMessage.content.contains("Hinglish", ignoreCase = true))
     }
 }

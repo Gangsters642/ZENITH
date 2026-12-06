@@ -13,8 +13,8 @@ android {
         applicationId = "com.zenith.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0-phase2"
+        versionCode = 3
+        versionName = "1.2.0-deepseek"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -84,6 +84,7 @@ dependencies {
     // Unit Tests
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

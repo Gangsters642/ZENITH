@@ -35,7 +35,11 @@ class ZenithViewModelFactory(
             modelClass.isAssignableFrom(MemoryViewModel::class.java) ->
                 MemoryViewModel(container.memoryManager) as T
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-                SettingsViewModel(container.settingsRepository, container.textToSpeechManager) as T
+                SettingsViewModel(
+                    container.settingsRepository,
+                    container.aiProviderRouter,
+                    container.textToSpeechManager
+                ) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }
