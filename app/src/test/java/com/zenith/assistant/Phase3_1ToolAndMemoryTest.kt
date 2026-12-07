@@ -254,4 +254,38 @@ class Phase3_1ToolAndMemoryTest {
         assertEquals("update_app_settings", parsed.toolCalls.first().name)
         assertTrue(parsed.toolCalls.first().argumentsJson.contains("ELECTRIC_BLUE"))
     }
+
+    @Test
+    fun navigationAndChatToolsAreRegisteredAndExecutable() = runTest {
+        val dao = InMemoryDao()
+        val convDao = InMemoryConvDao()
+        val manager = MemoryManager(dao)
+        val registry = ZenithToolRegistry()
+        val brain = ZenithBrainCore(manager, toolRegistry = registry)
+        val fakeProvider = object : AIProvider {
+            override suspend fun generateReply(request: AIRequest) = Result.success(AIResponse("OK"))
+            override suspend fun testConnection(settings: AppSettings) = Result.success("OK")
+        }
+        val chatRepo = ChatRepository(fakeProvider, convDao, manager, brainCore = brain)
+
+        ZenithAppToolsRegistrar.registerAll(
+            registry = registry,
+            memoryManager = manager,
+            conversationDao = convDao,
+            chatRepository = chatRepo,
+            enableNavigationTool = true
+        )
+
+        val navTool = registry.getTool("navigate_to_screen")
+        assertTrue(navTool != null)
+        val navRes = registry.execute("navigate_to_screen", JSONObject("""{"screen":"SETTINGS"}"""), ToolExecutionContext())
+        assertEquals(ToolExecutionStatus.COMPLETED, navRes.status)
+
+        val newChatRes = registry.execute("create_new_conversation", JSONObject(), ToolExecutionContext())
+        assertEquals(ToolExecutionStatus.COMPLETED, newChatRes.status)
+        assertTrue(convDao.getAllConversations().isNotEmpty())
+
+        val clearRes = registry.execute("clear_current_conversation", JSONObject(), ToolExecutionContext())
+        assertEquals(ToolExecutionStatus.COMPLETED, clearRes.status)
+    }
 }

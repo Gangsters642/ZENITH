@@ -40,18 +40,7 @@ class ZenithContainer(appContext: Context) {
     val memoryExtractor = MemoryExtractor()
     val memoryManager = MemoryManager(database.memoryDao(), memoryExtractor, database)
 
-    val toolRegistry = ZenithToolRegistry().apply {
-        ZenithAppToolsRegistrar.registerAll(
-            registry = this,
-            memoryManager = memoryManager,
-            conversationDao = database.conversationDao(),
-            settingsRepository = settingsRepository,
-            providerRepository = providerRepository,
-            aiGatewayManager = aiGatewayManager,
-            ttsManager = textToSpeechManager,
-            releaseService = gitHubReleaseService
-        )
-    }
+    val toolRegistry = ZenithToolRegistry()
 
     val brainCore = ZenithBrainCore(
         memoryManager = memoryManager,
@@ -67,6 +56,21 @@ class ZenithContainer(appContext: Context) {
         injectMemoryIntoPrompt = true,
         brainCore = brainCore
     )
+
+    init {
+        ZenithAppToolsRegistrar.registerAll(
+            registry = toolRegistry,
+            memoryManager = memoryManager,
+            conversationDao = database.conversationDao(),
+            chatRepository = chatRepository,
+            settingsRepository = settingsRepository,
+            providerRepository = providerRepository,
+            aiGatewayManager = aiGatewayManager,
+            ttsManager = textToSpeechManager,
+            releaseService = gitHubReleaseService,
+            enableNavigationTool = true
+        )
+    }
 
     fun release() {
         speechRecognitionManager.destroy()

@@ -2,17 +2,21 @@ package com.zenith.assistant.brain.tools
 
 import com.zenith.assistant.BuildConfig
 import com.zenith.assistant.ai.AIGatewayManager
+import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
 import com.zenith.assistant.data.SettingsRepository
 import com.zenith.assistant.data.local.ConversationDao
 import com.zenith.assistant.domain.model.BrainLanguage
 import com.zenith.assistant.domain.model.MemoryCategory
+import com.zenith.assistant.domain.model.ProviderProfile
 import com.zenith.assistant.domain.model.ResponseStyle
 import com.zenith.assistant.domain.model.VoiceLanguage
 import com.zenith.assistant.domain.model.ZenithThemeStyle
 import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.memory.SaveOutcome
 import com.zenith.assistant.speech.TextToSpeechManager
+import com.zenith.assistant.ui.navigation.ZenithNavigationBus
+import com.zenith.assistant.ui.navigation.ZenithRoutes
 import com.zenith.assistant.update.GitHubReleaseService
 import com.zenith.assistant.update.VersionComparator
 import kotlinx.coroutines.flow.first
@@ -25,16 +29,18 @@ object ZenithAppToolsRegistrar {
         registry: ZenithToolRegistry,
         memoryManager: MemoryManager,
         conversationDao: ConversationDao? = null,
+        chatRepository: ChatRepository? = null,
         settingsRepository: SettingsRepository? = null,
         providerRepository: ProviderRepository? = null,
         aiGatewayManager: AIGatewayManager? = null,
         ttsManager: TextToSpeechManager? = null,
-        releaseService: GitHubReleaseService? = null
+        releaseService: GitHubReleaseService? = null,
+        enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
 
-        if (conversationDao != null) {
-            registerConversationTools(registry, conversationDao)
+        if (conversationDao != null || chatRepository != null) {
+            registerConversationTools(registry, conversationDao, chatRepository)
         }
         if (settingsRepository != null) {
             registerSettingsTools(registry, settingsRepository)
@@ -47,6 +53,9 @@ object ZenithAppToolsRegistrar {
         }
         if (releaseService != null) {
             registerUpdateTools(registry, releaseService)
+        }
+        if (enableNavigationTool) {
+            registerNavigationTools(registry)
         }
     }
 
@@ -327,29 +336,124 @@ object ZenithAppToolsRegistrar {
         )
     }
 
-    private fun registerConversationTools(registry: ZenithToolRegistry, conversationDao: ConversationDao) {
-        registry.register(
-            RegisteredTool(
-                name = "list_conversations",
-                parametersSchemaJson = """{"type":"object","properties":{}}""",
-                purpose = "List saved chat conversations in ZENITH.",
-                inputSchema = """{}""",
-                handler = { _, _ ->
-                    val convs = conversationDao.getAllConversations()
-                    val arr = JSONArray().apply {
-                        convs.take(15).forEach { c ->
-                            put(JSONObject().put("id", c.id).put("title", c.title))
+    private fun registerConversationTools(
+        registry: ZenithToolRegistry,
+        conversationDao: ConversationDao?,
+        chatRepository: ChatRepository?
+    ) {
+        if (conversationDao != null) {
+            registry.register(
+                RegisteredTool(
+                    name = "list_conversations",
+                    parametersSchemaJson = """{"type":"object","properties":{}}""",
+                    purpose = "List saved chat conversations in ZENITH.",
+                    inputSchema = """{}""",
+                    handler = { _, _ ->
+                        val convs = conversationDao.getAllConversations()
+                        val arr = JSONArray().apply {
+                            convs.take(15).forEach { c ->
+                                put(JSONObject().put("id", c.id).put("title", c.title))
+                            }
                         }
+                        ToolExecutionResult(
+                            toolName = "list_conversations",
+                            status = ToolExecutionStatus.COMPLETED,
+                            summary = "Found ${convs.size} saved conversation(s).",
+                            dataJson = JSONObject().put("count", convs.size).put("conversations", arr).toString()
+                        )
                     }
-                    ToolExecutionResult(
-                        toolName = "list_conversations",
-                        status = ToolExecutionStatus.COMPLETED,
-                        summary = "Found ${convs.size} saved conversation(s).",
-                        dataJson = JSONObject().put("count", convs.size).put("conversations", arr).toString()
-                    )
-                }
+                )
             )
-        )
+        }
+
+        if (chatRepository != null) {
+            registry.register(
+                RegisteredTool(
+                    name = "create_new_conversation",
+                    parametersSchemaJson = """{"type":"object","properties":{}}""",
+                    purpose = "Create and switch to a brand-new empty chat conversation.",
+                    inputSchema = """{}""",
+                    handler = { _, _ ->
+                        val id = chatRepository.createNewConversation()
+                        ToolExecutionResult(
+                            toolName = "create_new_conversation",
+                            status = ToolExecutionStatus.COMPLETED,
+                            summary = "Started a new chat conversation.",
+                            dataJson = JSONObject().put("conversationId", id).toString()
+                        )
+                    }
+                )
+            )
+
+            registry.register(
+                RegisteredTool(
+                    name = "open_conversation",
+                    parametersSchemaJson = """{"type":"object","properties":{"titleOrId":{"type":"string"}},"required":["titleOrId"]}""",
+                    purpose = "Open an existing saved chat conversation by ID or title keyword.",
+                    inputSchema = """{"titleOrId":"string"}""",
+                    handler = { args, _ ->
+                        val q = args.optString("titleOrId").trim()
+                        val convs = conversationDao?.getAllConversations().orEmpty()
+                        val match = convs.firstOrNull {
+                            it.id.equals(q, ignoreCase = true) || it.title.contains(q, ignoreCase = true)
+                        } ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "open_conversation",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "No saved conversation matched '$q'."
+                        )
+                        chatRepository.openConversation(match.id)
+                        ToolExecutionResult(
+                            toolName = "open_conversation",
+                            status = ToolExecutionStatus.COMPLETED,
+                            summary = "Opened conversation '${match.title}'."
+                        )
+                    }
+                )
+            )
+
+            registry.register(
+                RegisteredTool(
+                    name = "clear_current_conversation",
+                    parametersSchemaJson = """{"type":"object","properties":{}}""",
+                    purpose = "Clear all messages from the currently open chat conversation.",
+                    inputSchema = """{}""",
+                    handler = { _, _ ->
+                        chatRepository.clearCurrentConversation()
+                        ToolExecutionResult(
+                            toolName = "clear_current_conversation",
+                            status = ToolExecutionStatus.COMPLETED,
+                            summary = "Cleared all messages in the current conversation."
+                        )
+                    }
+                )
+            )
+
+            registry.register(
+                RegisteredTool(
+                    name = "delete_conversation",
+                    parametersSchemaJson = """{"type":"object","properties":{"titleOrId":{"type":"string"}},"required":["titleOrId"]}""",
+                    purpose = "Permanently delete a saved chat conversation by ID or title keyword.",
+                    inputSchema = """{"titleOrId":"string"}""",
+                    handler = { args, _ ->
+                        val q = args.optString("titleOrId").trim()
+                        val convs = conversationDao?.getAllConversations().orEmpty()
+                        val match = convs.firstOrNull {
+                            it.id.equals(q, ignoreCase = true) || it.title.contains(q, ignoreCase = true)
+                        } ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "delete_conversation",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "No saved conversation matched '$q'."
+                        )
+                        chatRepository.deleteConversation(match.id)
+                        ToolExecutionResult(
+                            toolName = "delete_conversation",
+                            status = ToolExecutionStatus.COMPLETED,
+                            summary = "Deleted conversation '${match.title}'."
+                        )
+                    }
+                )
+            )
+        }
     }
 
     private fun registerSettingsTools(registry: ZenithToolRegistry, settingsRepository: SettingsRepository) {
@@ -357,7 +461,7 @@ object ZenithAppToolsRegistrar {
             RegisteredTool(
                 name = "get_app_settings",
                 parametersSchemaJson = """{"type":"object","properties":{}}""",
-                purpose = "Read current ZENITH Brain, Voice, and Theme settings (never exposes API keys).",
+                purpose = "Read current ZENITH Brain, Voice, Theme, and Fallback Routing settings (never exposes API keys).",
                 inputSchema = """{}""",
                 handler = { _, _ ->
                     val s = settingsRepository.settingsFlow.first()
@@ -369,6 +473,8 @@ object ZenithAppToolsRegistrar {
                         put("voiceLanguage", s.voiceLanguage.name)
                         put("ttsSpeechRate", s.ttsSpeechRate)
                         put("themeStyle", s.themeStyle.name)
+                        put("fallbackEnabled", s.fallbackEnabled)
+                        put("hasCustomSystemPrompt", s.customSystemPrompt.isNotBlank())
                     }
                     ToolExecutionResult(
                         toolName = "get_app_settings",
@@ -383,9 +489,9 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "update_app_settings",
-                parametersSchemaJson = """{"type":"object","properties":{"preferredLanguage":{"type":"string","enum":["AUTO","ENGLISH","ROMAN_URDU","URDU","HINDI","HINGLISH"]},"responseStyle":{"type":"string","enum":["BALANCED","CONCISE","DETAILED","CASUAL"]},"memoryEnabled":{"type":"boolean"},"contextMessageLimit":{"type":"integer","minimum":4,"maximum":30},"voiceLanguage":{"type":"string","enum":["ENGLISH_US","HINDI_IN","URDU_PK"]},"ttsSpeechRate":{"type":"number","minimum":0.5,"maximum":2.0},"themeStyle":{"type":"string","enum":["NEON_CYAN","ELECTRIC_BLUE","QUANTUM_PURPLE"]}}}""",
-                purpose = "Update real ZENITH app settings (preferredLanguage, responseStyle, memoryEnabled, contextMessageLimit, voiceLanguage, ttsSpeechRate, themeStyle).",
-                inputSchema = """{"preferredLanguage":"AUTO|ENGLISH|ROMAN_URDU|URDU|HINDI|HINGLISH","responseStyle":"BALANCED|CONCISE|DETAILED|CASUAL","memoryEnabled":true,"contextMessageLimit":4..30,"voiceLanguage":"ENGLISH_US|HINDI_IN|URDU_PK","ttsSpeechRate":0.5..2.0,"themeStyle":"NEON_CYAN|ELECTRIC_BLUE|QUANTUM_PURPLE"}""",
+                parametersSchemaJson = """{"type":"object","properties":{"preferredLanguage":{"type":"string","enum":["AUTO","ENGLISH","ROMAN_URDU","URDU","HINDI","HINGLISH"]},"responseStyle":{"type":"string","enum":["BALANCED","CONCISE","DETAILED","CASUAL"]},"memoryEnabled":{"type":"boolean"},"contextMessageLimit":{"type":"integer","minimum":4,"maximum":30},"voiceLanguage":{"type":"string","enum":["ENGLISH_US","HINDI_IN","URDU_PK"]},"ttsSpeechRate":{"type":"number","minimum":0.5,"maximum":2.0},"themeStyle":{"type":"string","enum":["NEON_CYAN","ELECTRIC_BLUE","QUANTUM_PURPLE"]},"fallbackEnabled":{"type":"boolean"}}}""",
+                purpose = "Update real ZENITH app settings (preferredLanguage, responseStyle, memoryEnabled, contextMessageLimit, voiceLanguage, ttsSpeechRate, themeStyle, fallbackEnabled).",
+                inputSchema = """{"preferredLanguage":"...","responseStyle":"...","memoryEnabled":true,"contextMessageLimit":4..30,"voiceLanguage":"...","ttsSpeechRate":0.5..2.0,"themeStyle":"...","fallbackEnabled":true}""",
                 handler = { args, _ ->
                     val changed = mutableListOf<String>()
                     settingsRepository.updateSettings { cur ->
@@ -429,6 +535,11 @@ object ZenithAppToolsRegistrar {
                                 changed.add("themeStyle=${it.displayName}")
                             }
                         }
+                        if (args.has("fallbackEnabled")) {
+                            val v = args.optBoolean("fallbackEnabled", cur.fallbackEnabled)
+                            next = next.copy(fallbackEnabled = v)
+                            changed.add("fallbackEnabled=$v")
+                        }
                         next
                     }
                     if (changed.isEmpty()) {
@@ -448,6 +559,21 @@ object ZenithAppToolsRegistrar {
                 }
             )
         )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_system_prompt",
+                parametersSchemaJson = """{"type":"object","properties":{"prompt":{"type":"string","description":"Custom system prompt text, or empty string to reset to default ZENITH identity"}},"required":["prompt"]}""",
+                purpose = "Set or reset ZENITH's custom Brain system prompt override.",
+                inputSchema = """{"prompt":"string (empty to reset default)"}""",
+                handler = { args, _ ->
+                    val prompt = args.optString("prompt", "").trim()
+                    settingsRepository.updateSettings { it.copy(customSystemPrompt = prompt) }
+                    val msg = if (prompt.isEmpty()) "Reset ZENITH system prompt to default." else "Updated ZENITH custom system prompt."
+                    ToolExecutionResult("set_system_prompt", ToolExecutionStatus.COMPLETED, msg)
+                }
+            )
+        )
     }
 
     private fun registerProviderTools(
@@ -456,11 +582,24 @@ object ZenithAppToolsRegistrar {
         settingsRepository: SettingsRepository,
         aiGatewayManager: AIGatewayManager
     ) {
+        suspend fun findProfile(target: String): ProviderProfile? {
+            val cleaned = target.trim()
+            if (cleaned.isEmpty()) return null
+            val profiles = providerRepository.getAllProfiles()
+            return profiles.firstOrNull { it.id.equals(cleaned, ignoreCase = true) }
+                ?: profiles.firstOrNull { it.displayName.contains(cleaned, ignoreCase = true) }
+                ?: profiles.firstOrNull { it.providerType.displayName.contains(cleaned, ignoreCase = true) }
+                ?: profiles.firstOrNull { it.providerType.name.contains(cleaned, ignoreCase = true) }
+                ?: if (cleaned.contains("mock", ignoreCase = true) || cleaned.contains("offline", ignoreCase = true)) {
+                    profiles.firstOrNull { it.id == ProviderRepository.MOCK_PROFILE_ID || it.displayName.contains("mock", ignoreCase = true) }
+                } else null
+        }
+
         registry.register(
             RegisteredTool(
                 name = "list_providers",
                 parametersSchemaJson = """{"type":"object","properties":{}}""",
-                purpose = "List configured AI provider profiles (names, models, status — never API keys).",
+                purpose = "List all configured AI provider profiles (including Offline Mock), their enabled/disabled state, default, fallback priority, and status — never API keys.",
                 inputSchema = """{}""",
                 handler = { _, _ ->
                     val profiles = providerRepository.getAllProfiles()
@@ -474,6 +613,8 @@ object ZenithAppToolsRegistrar {
                                 put("modelName", p.modelName)
                                 put("enabled", p.enabled)
                                 put("isActive", p.id == activeId)
+                                put("isDefault", p.isDefault)
+                                put("fallbackPriority", p.fallbackPriority)
                                 put("status", p.connectionStatus.label)
                             })
                         }
@@ -490,26 +631,146 @@ object ZenithAppToolsRegistrar {
 
         registry.register(
             RegisteredTool(
+                name = "set_provider_enabled",
+                parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string","description":"Provider display name, type (e.g. Mock, Offline Mock, DeepSeek, OpenAI-Compatible), or ID"},"enabled":{"type":"boolean"}},"required":["nameOrId","enabled"]}""",
+                purpose = "Enable or disable any saved AI provider profile (including Mock / Offline Provider).",
+                inputSchema = """{"nameOrId":"string","enabled":true|false}""",
+                handler = { args, _ ->
+                    val target = args.optString("nameOrId").trim()
+                    val enabled = args.optBoolean("enabled", true)
+                    val match = findProfile(target)
+                        ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "set_provider_enabled",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "No saved provider profile matched '$target'."
+                        )
+                    providerRepository.setEnabled(match.id, enabled)
+                    val stateWord = if (enabled) "enabled" else "disabled"
+                    ToolExecutionResult(
+                        toolName = "set_provider_enabled",
+                        status = ToolExecutionStatus.COMPLETED,
+                        summary = "Provider '${match.displayName}' is now $stateWord.",
+                        dataJson = JSONObject().put("id", match.id).put("enabled", enabled).toString()
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
                 name = "switch_active_provider",
                 parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}},"required":["nameOrId"]}""",
-                purpose = "Switch ZENITH's active AI provider to another saved profile by displayName or id.",
+                purpose = "Switch ZENITH's active AI provider to another saved profile by name, type, or ID.",
                 inputSchema = """{"nameOrId":"string"}""",
                 handler = { args, _ ->
                     val target = args.optString("nameOrId").trim()
-                    val match = providerRepository.getAllProfiles().firstOrNull {
-                        it.id.equals(target, ignoreCase = true) ||
-                            it.displayName.contains(target, ignoreCase = true)
-                    } ?: return@RegisteredTool ToolExecutionResult(
-                        toolName = "switch_active_provider",
-                        status = ToolExecutionStatus.FAILED,
-                        summary = "No saved provider profile matched '$target'."
-                    )
+                    val match = findProfile(target)
+                        ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "switch_active_provider",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "No saved provider profile matched '$target'."
+                        )
                     providerRepository.setEnabled(match.id, true)
                     settingsRepository.updateSettings { it.copy(activeProviderId = match.id) }
                     ToolExecutionResult(
                         toolName = "switch_active_provider",
                         status = ToolExecutionStatus.COMPLETED,
                         summary = "Switched active AI provider to '${match.displayName}' (model: ${match.modelName})."
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_default_provider",
+                parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}},"required":["nameOrId"]}""",
+                purpose = "Set a saved AI provider profile as the default provider.",
+                inputSchema = """{"nameOrId":"string"}""",
+                handler = { args, _ ->
+                    val target = args.optString("nameOrId").trim()
+                    val match = findProfile(target)
+                        ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "set_default_provider",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "No saved provider profile matched '$target'."
+                        )
+                    providerRepository.setDefaultProfile(match.id)
+                    ToolExecutionResult(
+                        toolName = "set_default_provider",
+                        status = ToolExecutionStatus.COMPLETED,
+                        summary = "Set '${match.displayName}' as the default AI provider."
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "toggle_provider_fallback",
+                parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}},"required":["nameOrId"]}""",
+                purpose = "Add or remove a saved AI provider profile from the explicit fallback chain.",
+                inputSchema = """{"nameOrId":"string"}""",
+                handler = { args, _ ->
+                    val target = args.optString("nameOrId").trim()
+                    val match = findProfile(target)
+                        ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "toggle_provider_fallback",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "No saved provider profile matched '$target'."
+                        )
+                    providerRepository.toggleFallback(match.id)
+                    val updated = providerRepository.getProfileById(match.id)
+                    val priority = updated?.fallbackPriority ?: 0
+                    val msg = if (priority > 0) "'${match.displayName}' added to fallback chain (priority #$priority)."
+                    else "'${match.displayName}' removed from fallback chain."
+                    ToolExecutionResult("toggle_provider_fallback", ToolExecutionStatus.COMPLETED, msg)
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_fallback_routing",
+                parametersSchemaJson = """{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}""",
+                purpose = "Turn global explicit fallback routing ON or OFF.",
+                inputSchema = """{"enabled":true|false}""",
+                handler = { args, _ ->
+                    val enabled = args.optBoolean("enabled", false)
+                    settingsRepository.updateSettings { it.copy(fallbackEnabled = enabled) }
+                    ToolExecutionResult(
+                        toolName = "set_fallback_routing",
+                        status = ToolExecutionStatus.COMPLETED,
+                        summary = "Global fallback routing is now ${if (enabled) "ENABLED" else "DISABLED"}."
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "delete_provider",
+                parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}},"required":["nameOrId"]}""",
+                purpose = "Permanently delete a saved AI provider profile and its encrypted API key.",
+                inputSchema = """{"nameOrId":"string"}""",
+                handler = { args, _ ->
+                    val target = args.optString("nameOrId").trim()
+                    val match = findProfile(target)
+                        ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "delete_provider",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "No saved provider profile matched '$target'."
+                        )
+                    providerRepository.deleteProfile(match.id)
+                    val remaining = providerRepository.ensureSeeded()
+                    val currentActive = settingsRepository.settingsFlow.first().activeProviderId
+                    if (currentActive == match.id && remaining.isNotEmpty()) {
+                        settingsRepository.updateSettings { it.copy(activeProviderId = remaining.first().id) }
+                    }
+                    ToolExecutionResult(
+                        toolName = "delete_provider",
+                        status = ToolExecutionStatus.COMPLETED,
+                        summary = "Deleted provider profile '${match.displayName}'."
                     )
                 }
             )
@@ -524,18 +785,12 @@ object ZenithAppToolsRegistrar {
                 handler = { args, _ ->
                     val target = args.optString("nameOrId").trim()
                     val activeId = settingsRepository.settingsFlow.first().activeProviderId
-                    val profile = if (target.isNotEmpty()) {
-                        providerRepository.getAllProfiles().firstOrNull {
-                            it.id.equals(target, ignoreCase = true) ||
-                                it.displayName.contains(target, ignoreCase = true)
-                        }
-                    } else {
-                        providerRepository.getProfileById(activeId)
-                    } ?: return@RegisteredTool ToolExecutionResult(
-                        toolName = "test_provider_connection",
-                        status = ToolExecutionStatus.FAILED,
-                        summary = "Provider profile not found."
-                    )
+                    val profile = if (target.isNotEmpty()) findProfile(target) else providerRepository.getProfileById(activeId)
+                        ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "test_provider_connection",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "Provider profile not found."
+                        )
 
                     val result = aiGatewayManager.testProfile(profile.id)
                     ToolExecutionResult(
@@ -604,7 +859,7 @@ object ZenithAppToolsRegistrar {
                                 rel.versionName
                             )
                             val msg = if (newer) {
-                                "Update available: v${rel.versionName} (installed v${BuildConfig.VERSION_NAME}). Open Settings → System → Updates to download and install."
+                                "Update available: v${rel.versionName} (installed v${BuildConfig.VERSION_NAME})."
                             } else {
                                 "ZENITH v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) is up to date."
                             }
@@ -617,6 +872,39 @@ object ZenithAppToolsRegistrar {
                                 err.localizedMessage ?: "Failed to check GitHub Releases."
                             )
                         }
+                    )
+                }
+            )
+        )
+    }
+
+    private fun registerNavigationTools(registry: ZenithToolRegistry) {
+        registry.register(
+            RegisteredTool(
+                name = "navigate_to_screen",
+                parametersSchemaJson = """{"type":"object","properties":{"screen":{"type":"string","enum":["HOME","CHAT","VOICE","MEMORY","SETTINGS","UPDATES"]}},"required":["screen"]}""",
+                purpose = "Open a specific screen inside the ZENITH app (HOME, CHAT, VOICE, MEMORY, SETTINGS, or UPDATES).",
+                inputSchema = """{"screen":"HOME|CHAT|VOICE|MEMORY|SETTINGS|UPDATES"}""",
+                handler = { args, _ ->
+                    val raw = args.optString("screen").trim().uppercase()
+                    val route = when (raw) {
+                        "HOME" -> ZenithRoutes.HOME
+                        "CHAT" -> ZenithRoutes.CHAT
+                        "VOICE" -> ZenithRoutes.VOICE
+                        "MEMORY", "MEMORY_VAULT" -> ZenithRoutes.MEMORY
+                        "SETTINGS" -> ZenithRoutes.SETTINGS
+                        "UPDATES", "UPDATE_CENTER" -> ZenithRoutes.UPDATES
+                        else -> null
+                    } ?: return@RegisteredTool ToolExecutionResult(
+                        toolName = "navigate_to_screen",
+                        status = ToolExecutionStatus.FAILED,
+                        summary = "Unknown screen '$raw'. Valid screens: HOME, CHAT, VOICE, MEMORY, SETTINGS, UPDATES."
+                    )
+                    ZenithNavigationBus.navigateTo(route)
+                    ToolExecutionResult(
+                        toolName = "navigate_to_screen",
+                        status = ToolExecutionStatus.COMPLETED,
+                        summary = "Navigated to $raw screen."
                     )
                 }
             )

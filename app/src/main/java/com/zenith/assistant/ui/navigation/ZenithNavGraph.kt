@@ -1,6 +1,7 @@
 package com.zenith.assistant.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -31,6 +32,16 @@ object ZenithRoutes {
 @Composable
 fun ZenithNavGraph(factory: ZenithViewModelFactory) {
     val navController = rememberNavController()
+
+    LaunchedEffect(navController) {
+        ZenithNavigationBus.routes.collect { route ->
+            if (navController.currentDestination?.route != route) {
+                navController.navigate(route) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
 
     NavHost(
         navController = navController,
