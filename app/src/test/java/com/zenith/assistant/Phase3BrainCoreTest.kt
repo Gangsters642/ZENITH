@@ -137,10 +137,10 @@ class Phase3BrainCoreTest {
                 capturedSystemPrompt = request.preparedSystemPrompt.orEmpty()
                 val latestUser = request.conversation.last().content
                 val reply = when {
-                    latestUser.contains("Roman Urdu", ignoreCase = true) ->
-                        "Done! Main ab Roman Urdu mein baat karunga.\n<zenith_memory>{\"actions\":[{\"op\":\"save\",\"category\":\"PREFERENCE\",\"content\":\"Owner prefers Roman Urdu.\",\"importance\":4,\"tags\":[\"roman-urdu\"]}]}</zenith_memory>"
                     latestUser.contains("Forget", ignoreCase = true) ->
                         "Okay, maine wo preference delete kar di hai.\n<zenith_memory>{\"actions\":[{\"op\":\"forget\",\"query\":\"Roman Urdu\"}]}</zenith_memory>"
+                    latestUser.contains("Roman Urdu", ignoreCase = true) ->
+                        "Done! Main ab Roman Urdu mein baat karunga.\n<zenith_memory>{\"actions\":[{\"op\":\"save\",\"category\":\"PREFERENCE\",\"content\":\"Owner prefers Roman Urdu.\",\"importance\":4,\"tags\":[\"roman-urdu\"]}]}</zenith_memory>"
                     else -> "Salam! Kaise help karoon?"
                 }
                 return Result.success(AIResponse(text = reply, modelUsed = "deepseek-real"))

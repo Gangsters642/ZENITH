@@ -20,7 +20,7 @@ class MockAIProvider(
 
         val prefersHinglish = request.memoryContext.any {
             it.category == MemoryCategory.PREFERENCE && it.content.contains("hinglish", ignoreCase = true)
-        }
+        } || (request.preparedSystemPrompt?.contains("hinglish", ignoreCase = true) == true)
 
         val reply = when {
             latest.isEmpty() ->
