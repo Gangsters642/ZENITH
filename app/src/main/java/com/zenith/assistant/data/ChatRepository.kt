@@ -2,13 +2,13 @@ package com.zenith.assistant.data
 
 import com.zenith.assistant.ai.AIProvider
 import com.zenith.assistant.ai.AIRequest
+import com.zenith.assistant.brain.ZenithBrainCore
 import com.zenith.assistant.data.local.ConversationDao
 import com.zenith.assistant.data.local.ConversationEntity
 import com.zenith.assistant.data.local.MessageEntity
 import com.zenith.assistant.domain.model.AppSettings
 import com.zenith.assistant.domain.model.ChatMessage
 import com.zenith.assistant.domain.model.Conversation
-import com.zenith.assistant.domain.model.MemoryItem
 import com.zenith.assistant.domain.model.MessageSender
 import com.zenith.assistant.memory.ExtractionResult
 import com.zenith.assistant.memory.MemoryExtractor
@@ -40,7 +40,8 @@ class ChatRepository(
     private val conversationDao: ConversationDao,
     private val memoryManager: MemoryManager,
     private val memoryExtractor: MemoryExtractor = MemoryExtractor(),
-    private val injectMemoryIntoPrompt: Boolean = false
+    private val injectMemoryIntoPrompt: Boolean = true,
+    private val brainCore: ZenithBrainCore = ZenithBrainCore(memoryManager, memoryExtractor)
 ) {
     private val initMutex = Mutex()
     private val _activeConversationId = MutableStateFlow<String?>(null)
@@ -115,42 +116,15 @@ class ChatRepository(
             conversationDao.touchConversation(convId, now)
         }
 
-        var memoryNotice: String? = null
-        var autoSavedId: String? = null
-        when (val extracted = memoryExtractor.analyzeUserMessage(cleaned)) {
-            is ExtractionResult.BlockedSensitive -> memoryNotice = extracted.reason
-            is ExtractionResult.ForgetRequest -> {
-                val removed = memoryManager.forgetMatching(extracted.targetQuery)
-                memoryNotice = if (removed > 0) "Forgot $removed matching memory item(s)."
-                else "No matching memory found for \"${extracted.targetQuery}\"."
-            }
-            is ExtractionResult.Candidate -> {
-                val saveRes = memoryManager.saveMemory(
-                    content = extracted.content,
-                    category = extracted.category,
-                    importance = extracted.importance,
-                    sourceConversationId = convId,
-                    tags = extracted.tags
-                )
-                if (saveRes.outcome == SaveOutcome.CREATED || saveRes.outcome == SaveOutcome.UPDATED_EXISTING) {
-                    memoryNotice = "Memory saved (${extracted.category.displayName}): ${extracted.content}"
-                    autoSavedId = saveRes.memory?.id
-                }
-            }
-            ExtractionResult.None -> Unit
-        }
-
-        val relevantMemories: List<MemoryItem> = if (injectMemoryIntoPrompt) {
-            memoryManager.retrieveRelevantContext(cleaned, maxItems = 6)
-        } else {
-            emptyList()
-        }
+        val effectiveSettings = if (injectMemoryIntoPrompt) settings else settings.copy(memoryEnabled = false)
+        val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings)
 
         val fullHistory = conversationDao.getMessages(convId).map { it.toDomain() }
         val aiRequest = AIRequest(
             conversation = fullHistory,
-            settings = settings,
-            memoryContext = relevantMemories
+            settings = effectiveSettings,
+            memoryContext = preparedBrain.retrievedMemories,
+            preparedSystemPrompt = preparedBrain.systemPrompt
         )
 
         val result = try {
@@ -161,9 +135,28 @@ class ChatRepository(
 
         return result.fold(
             onSuccess = { aiResponse ->
+                val isMock = aiResponse.modelUsed == "mock-offline"
+                var processed = brainCore.processModelReply(
+                    rawModelText = aiResponse.text,
+                    userMessage = cleaned,
+                    conversationId = convId,
+                    settings = effectiveSettings
+                )
+
+                // Offline fallback extraction ONLY when Mock Provider is explicitly active
+                if (isMock && effectiveSettings.memoryEnabled && processed.lastSavedMemoryId == null) {
+                    val offlineRes = runOfflineFallbackExtraction(cleaned, convId)
+                    if (offlineRes != null) {
+                        processed = processed.copy(
+                            memoryNotice = offlineRes.first,
+                            lastSavedMemoryId = offlineRes.second
+                        )
+                    }
+                }
+
                 val aiMessage = ChatMessage(
                     conversationId = convId,
-                    content = aiResponse.text,
+                    content = processed.visibleText,
                     sender = MessageSender.AI,
                     createdAt = System.currentTimeMillis()
                 )
@@ -172,8 +165,8 @@ class ChatRepository(
                 Result.success(
                     SendMessageOutcome(
                         aiMessage = aiMessage,
-                        memoryNotice = memoryNotice,
-                        autoSavedMemoryId = autoSavedId,
+                        memoryNotice = processed.memoryNotice,
+                        autoSavedMemoryId = processed.lastSavedMemoryId,
                         fallbackNotice = aiResponse.fallbackReason
                     )
                 )
@@ -191,6 +184,32 @@ class ChatRepository(
                 Result.failure(error)
             }
         )
+    }
+
+    private suspend fun runOfflineFallbackExtraction(
+        userText: String,
+        convId: String
+    ): Pair<String, String?>? {
+        return when (val extracted = memoryExtractor.analyzeUserMessage(userText)) {
+            is ExtractionResult.BlockedSensitive -> extracted.reason to null
+            is ExtractionResult.ForgetRequest -> {
+                val removed = memoryManager.forgetMatching(extracted.targetQuery)
+                "Forgot $removed matching memory item(s)." to null
+            }
+            is ExtractionResult.Candidate -> {
+                val saveRes = memoryManager.saveMemory(
+                    content = extracted.content,
+                    category = extracted.category,
+                    importance = extracted.importance,
+                    sourceConversationId = convId,
+                    tags = extracted.tags
+                )
+                if (saveRes.outcome == SaveOutcome.CREATED || saveRes.outcome == SaveOutcome.UPDATED_EXISTING) {
+                    "Saved (${extracted.category.displayName}): ${extracted.content}" to saveRes.memory?.id
+                } else null
+            }
+            ExtractionResult.None -> null
+        }
     }
 
     suspend fun clearCurrentConversation() {

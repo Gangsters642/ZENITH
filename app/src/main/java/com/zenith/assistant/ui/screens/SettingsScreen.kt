@@ -62,6 +62,8 @@ import com.zenith.assistant.domain.model.ConnectionMode
 import com.zenith.assistant.domain.model.ConnectionStatus
 import com.zenith.assistant.domain.model.ProviderProfile
 import com.zenith.assistant.domain.model.ProviderType
+import com.zenith.assistant.domain.model.BrainLanguage
+import com.zenith.assistant.domain.model.ResponseStyle
 import com.zenith.assistant.domain.model.VoiceLanguage
 import com.zenith.assistant.domain.model.ZenithThemeStyle
 import com.zenith.assistant.ui.components.GlassCard
@@ -406,6 +408,102 @@ fun SettingsScreen(
                     onToggleFallback = { viewModel.toggleFallback(profile.id) },
                     onDeleteKey = { viewModel.deleteApiKey(profile.id) },
                     onDeleteProfile = { viewModel.deleteProfile(profile.id) }
+                )
+            }
+
+
+            // 3.5 BRAIN IDENTITY, CONTEXT & MEMORY SETTINGS (Phase 3)
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "BRAIN & MEMORY SETTINGS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = primary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Intelligent Personal Memory", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "Retrieve relevant local memories and save/forget naturally during chat (0 extra API calls).",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Switch(
+                        checked = state.settings.memoryEnabled,
+                        onCheckedChange = viewModel::setMemoryEnabled
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Preferred Brain Language", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BrainLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = state.settings.preferredLanguage == lang,
+                            onClick = { viewModel.setPreferredLanguage(lang) },
+                            label = { Text(lang.displayName) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Response Style", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ResponseStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = state.settings.responseStyle == style,
+                            onClick = { viewModel.setResponseStyle(style) },
+                            label = { Text(style.displayName) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Conversation Context Limit", style = MaterialTheme.typography.bodyLarge)
+                    Text("${state.settings.contextMessageLimit} msgs", color = primary)
+                }
+                Slider(
+                    value = state.settings.contextMessageLimit.toFloat(),
+                    onValueChange = { viewModel.setContextMessageLimit(it.toInt()) },
+                    valueRange = 4f..30f
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("ZENITH System Prompt (Optional Override)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.settings.customSystemPrompt.isNotBlank()) {
+                        TextButton(onClick = viewModel::resetSystemPrompt) { Text("Reset Default") }
+                    }
+                }
+                OutlinedTextField(
+                    value = state.settings.customSystemPrompt,
+                    onValueChange = viewModel::setCustomSystemPrompt,
+                    placeholder = { Text("Leave blank to use built-in ZENITH personal companion identity") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 

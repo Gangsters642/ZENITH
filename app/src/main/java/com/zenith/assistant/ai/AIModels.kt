@@ -19,6 +19,7 @@ data class AIRequest(
     val conversation: List<ChatMessage>,
     val settings: AppSettings,
     val memoryContext: List<MemoryItem> = emptyList(),
+    val preparedSystemPrompt: String? = null,
     val availableTools: List<AIToolSpec> = emptyList()
 )
 

@@ -57,7 +57,7 @@ class OpenAICompatibleAdapter(
             )
         }
 
-        val messages = contextBuilder.buildMessages(request.conversation, request.memoryContext)
+        val messages = contextBuilder.buildMessages(request)
         val payload = buildChatPayload(profile, messages)
 
         val httpReqBuilder = Request.Builder()

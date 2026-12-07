@@ -6,6 +6,8 @@ import com.zenith.assistant.ai.AIGatewayManager
 import com.zenith.assistant.data.ProviderRepository
 import com.zenith.assistant.data.SettingsRepository
 import com.zenith.assistant.domain.model.AppSettings
+import com.zenith.assistant.domain.model.BrainLanguage
+import com.zenith.assistant.domain.model.ResponseStyle
 import com.zenith.assistant.domain.model.AuthMethod
 import com.zenith.assistant.domain.model.ConnectionMode
 import com.zenith.assistant.domain.model.ProviderProfile
@@ -305,6 +307,14 @@ class SettingsViewModel(
     fun dismissBanner() {
         statusBanner.value = null
     }
+
+
+    fun setCustomSystemPrompt(prompt: String) = updateSettings { it.copy(customSystemPrompt = prompt) }
+    fun resetSystemPrompt() = updateSettings { it.copy(customSystemPrompt = "") }
+    fun setPreferredLanguage(language: BrainLanguage) = updateSettings { it.copy(preferredLanguage = language) }
+    fun setResponseStyle(style: ResponseStyle) = updateSettings { it.copy(responseStyle = style) }
+    fun setMemoryEnabled(enabled: Boolean) = updateSettings { it.copy(memoryEnabled = enabled) }
+    fun setContextMessageLimit(limit: Int) = updateSettings { it.copy(contextMessageLimit = limit.coerceIn(4, 30)) }
 
     fun setVoiceLanguage(language: VoiceLanguage) = updateSettings { it.copy(voiceLanguage = language) }
     fun setTtsSpeechRate(rate: Float) = updateSettings { it.copy(ttsSpeechRate = rate) }

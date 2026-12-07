@@ -6,10 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.zenith.assistant.domain.model.AppSettings
+import com.zenith.assistant.domain.model.BrainLanguage
 import com.zenith.assistant.domain.model.ConnectionMode
+import com.zenith.assistant.domain.model.ResponseStyle
 import com.zenith.assistant.domain.model.VoiceLanguage
 import com.zenith.assistant.domain.model.ZenithThemeStyle
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +31,11 @@ class SettingsRepository(private val context: Context) {
         val VOICE_LANGUAGE = stringPreferencesKey("voice_language")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val THEME_STYLE = stringPreferencesKey("theme_style")
+        val CUSTOM_SYSTEM_PROMPT = stringPreferencesKey("custom_system_prompt")
+        val PREFERRED_LANGUAGE = stringPreferencesKey("preferred_language")
+        val RESPONSE_STYLE = stringPreferencesKey("response_style")
+        val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
+        val CONTEXT_MESSAGE_LIMIT = intPreferencesKey("context_message_limit")
     }
 
     val settingsFlow: Flow<AppSettings> = context.zenithDataStore.data
@@ -50,6 +58,11 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.VOICE_LANGUAGE] = updated.voiceLanguage.name
             prefs[Keys.TTS_SPEECH_RATE] = updated.ttsSpeechRate.coerceIn(0.5f, 2.0f)
             prefs[Keys.THEME_STYLE] = updated.themeStyle.name
+            prefs[Keys.CUSTOM_SYSTEM_PROMPT] = updated.customSystemPrompt
+            prefs[Keys.PREFERRED_LANGUAGE] = updated.preferredLanguage.name
+            prefs[Keys.RESPONSE_STYLE] = updated.responseStyle.name
+            prefs[Keys.MEMORY_ENABLED] = updated.memoryEnabled
+            prefs[Keys.CONTEXT_MESSAGE_LIMIT] = updated.contextMessageLimit.coerceIn(4, 30)
         }
     }
 
@@ -66,7 +79,16 @@ class SettingsRepository(private val context: Context) {
             ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
             themeStyle = prefs[Keys.THEME_STYLE]
                 ?.let { runCatching { ZenithThemeStyle.valueOf(it) }.getOrNull() }
-                ?: ZenithThemeStyle.NEON_CYAN
+                ?: ZenithThemeStyle.NEON_CYAN,
+            customSystemPrompt = prefs[Keys.CUSTOM_SYSTEM_PROMPT] ?: "",
+            preferredLanguage = prefs[Keys.PREFERRED_LANGUAGE]
+                ?.let { runCatching { BrainLanguage.valueOf(it) }.getOrNull() }
+                ?: BrainLanguage.AUTO,
+            responseStyle = prefs[Keys.RESPONSE_STYLE]
+                ?.let { runCatching { ResponseStyle.valueOf(it) }.getOrNull() }
+                ?: ResponseStyle.BALANCED,
+            memoryEnabled = prefs[Keys.MEMORY_ENABLED] ?: true,
+            contextMessageLimit = (prefs[Keys.CONTEXT_MESSAGE_LIMIT] ?: 16).coerceIn(4, 30)
         )
     }
 }
