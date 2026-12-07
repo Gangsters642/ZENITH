@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.4.0)'
+        description: 'Release tag (e.g. v1.4.1)'
         required: true
       changelog:
         description: 'Release notes summary'
         required: false
-        default: 'ZENITH Phase 3 Brain Core + Update Center stable release.'
+        default: 'ZENITH Phase 3.1 Brain Core + Update Center stable release.'
 
 permissions:
   contents: write
@@ -48,21 +48,29 @@ jobs:
       - name: Run All Unit Tests
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Build Release APK (Signed if Secrets Set, Else Debug-Signed Fallback)
+      - name: Build Release APK (Signed if All 4 Secrets Set, Else Debug-Signed Fallback)
         id: build_apk
         env:
           ZENITH_KEYSTORE_PASSWORD: ${{ secrets.ZENITH_KEYSTORE_PASSWORD }}
           ZENITH_KEY_ALIAS: ${{ secrets.ZENITH_KEY_ALIAS }}
           ZENITH_KEY_PASSWORD: ${{ secrets.ZENITH_KEY_PASSWORD }}
         run: |
-          if [ -n "${ZENITH_KEYSTORE_PATH:-}" ] && [ -f "${ZENITH_KEYSTORE_PATH:-}" ]; then
+          if [ -n "${ZENITH_KEYSTORE_PATH:-}" ] && [ -f "${ZENITH_KEYSTORE_PATH:-}" ] && \
+             [ -n "${ZENITH_KEYSTORE_PASSWORD:-}" ] && [ -n "${ZENITH_KEY_ALIAS:-}" ] && \
+             [ -n "${ZENITH_KEY_PASSWORD:-}" ]; then
             gradle assembleRelease --stacktrace
-            echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
-            echo "signing_note=Signed with persistent ZENITH release keystore." >> "$GITHUB_OUTPUT"
+            if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+              echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+              echo "signing_note=Signed with persistent ZENITH release keystore." >> "$GITHUB_OUTPUT"
+            else
+              echo "ERROR: Expected signed app-release.apk not found. Found:"
+              ls -la app/build/outputs/apk/release/ || true
+              exit 1
+            fi
           else
             gradle assembleDebug --stacktrace
             echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
-            echo "signing_note=WARNING: Built with default debug key. Configure ZENITH_KEYSTORE_* secrets for persistent update signing." >> "$GITHUB_OUTPUT"
+            echo "signing_note=WARNING: Built with default debug key. Configure all 4 ZENITH_KEYSTORE_* secrets for persistent update signing." >> "$GITHUB_OUTPUT"
           fi
 
       - name: Package APK and Generate SHA-256 Checksum
@@ -72,13 +80,18 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
           fi
-          VCODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -n1)
+          VCODE=$(awk -F'=' '/versionCode/ {gsub(/[^0-9]/, "", $2); print $2; exit}' app/build.gradle.kts)
           OUT_APK="ZENITH-${TAG}.apk"
-          cp "${{ steps.build_apk.outputs.apk_path }}" "$OUT_APK"
+          APK_SRC="${{ steps.build_apk.outputs.apk_path }}"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: APK file not found at $APK_SRC"
+            exit 1
+          fi
+          cp "$APK_SRC" "$OUT_APK"
           sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
           SHA_HEX=$(awk '{print $1}' "${OUT_APK}.sha256")
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "vcode=${VCODE:-0}" >> "$GITHUB_OUTPUT"
           echo "apk_file=$OUT_APK" >> "$GITHUB_OUTPUT"
           echo "sha_file=${OUT_APK}.sha256" >> "$GITHUB_OUTPUT"
           echo "sha_hex=$SHA_HEX" >> "$GITHUB_OUTPUT"
@@ -97,7 +110,7 @@ jobs:
             - ${{ steps.build_apk.outputs.signing_note }}
 
             ### Changelog
-            ${{ github.event.inputs.changelog || 'Phase 3 Brain Core, Intelligent Memory Integration, and ZENITH Update Center.' }}
+            ${{ github.event.inputs.changelog || 'Phase 3.1 Brain Core, Real Tool Registry, Verified Memory Deletion, and ZENITH Update Center.' }}
           files: |
             ${{ steps.package_release.outputs.apk_file }}
             ${{ steps.package_release.outputs.sha_file }}
