@@ -7,12 +7,14 @@ import com.zenith.assistant.domain.model.MemoryItem
 
 data class AIToolSpec(
     val name: String,
-    val description: String
+    val description: String,
+    val parametersSchemaJson: String = """{"type":"object","properties":{}}"""
 )
 
 data class AIToolCall(
     val name: String,
-    val argumentsJson: String
+    val argumentsJson: String,
+    val id: String = ""
 )
 
 data class AIRequest(

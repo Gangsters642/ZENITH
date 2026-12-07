@@ -1,5 +1,6 @@
 package com.zenith.assistant.brain.tools
 
+import com.zenith.assistant.ai.AIToolSpec
 import org.json.JSONObject
 
 class ZenithToolRegistry {
@@ -13,6 +14,18 @@ class ZenithToolRegistry {
     fun getAllTools(): List<RegisteredTool> = tools.values.toList()
 
     fun getTool(name: String): RegisteredTool? = tools[name]
+
+    fun toAIToolSpecs(): List<AIToolSpec> {
+        return tools.values
+            .filter { it.isAvailable() }
+            .map { tool ->
+                AIToolSpec(
+                    name = tool.name,
+                    description = tool.purpose,
+                    parametersSchemaJson = tool.parametersSchemaJson
+                )
+            }
+    }
 
     fun buildCapabilityManifest(): String {
         val available = tools.values.filter { it.isAvailable() }

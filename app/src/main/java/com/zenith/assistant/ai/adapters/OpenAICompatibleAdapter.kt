@@ -2,6 +2,8 @@ package com.zenith.assistant.ai.adapters
 
 import com.zenith.assistant.ai.AIRequest
 import com.zenith.assistant.ai.AIResponse
+import com.zenith.assistant.ai.AIToolCall
+import com.zenith.assistant.ai.AIToolSpec
 import com.zenith.assistant.ai.ApiChatMessage
 import com.zenith.assistant.ai.ConnectionTestResult
 import com.zenith.assistant.ai.ConversationContextBuilder
@@ -58,8 +60,26 @@ class OpenAICompatibleAdapter(
         }
 
         val messages = contextBuilder.buildMessages(request)
-        val payload = buildChatPayload(profile, messages)
+        val payloadWithTools = buildChatPayload(profile, messages, request.availableTools)
 
+        val firstAttempt = executePost(endpoint, profile, apiKey, payloadWithTools)
+        // If a custom OpenAI-compatible proxy rejects native `tools` with HTTP 400, retry once without `tools`
+        if (firstAttempt.isFailure && request.availableTools.isNotEmpty()) {
+            val err = firstAttempt.exceptionOrNull() as? GatewayHttpException
+            if (err != null && err.status == ConnectionStatus.UNSUPPORTED_FORMAT) {
+                val payloadWithoutTools = buildChatPayload(profile, messages, emptyList())
+                return@withContext executePost(endpoint, profile, apiKey, payloadWithoutTools)
+            }
+        }
+        firstAttempt
+    }
+
+    private suspend fun executePost(
+        endpoint: String,
+        profile: ProviderProfile,
+        apiKey: String?,
+        payload: JSONObject
+    ): Result<AIResponse> {
         val httpReqBuilder = Request.Builder()
             .url(endpoint)
             .header("Content-Type", "application/json")
@@ -68,7 +88,7 @@ class OpenAICompatibleAdapter(
         GatewayHttpSupport.applyAuthHeaders(httpReqBuilder, profile, apiKey)
         GatewayHttpSupport.applyCustomHeaders(httpReqBuilder, profile.customHeadersJson)
 
-        try {
+        return try {
             val (code, ok, body) = GatewayHttpSupport.executeCancellable(client, httpReqBuilder.build())
             if (!ok) {
                 Result.failure(GatewayHttpSupport.mapHttpFailure(code, body, apiKey))
@@ -91,7 +111,6 @@ class OpenAICompatibleAdapter(
             )
         }
 
-        // Prefer lightweight GET /models first to avoid unnecessary token spend
         val modelsRes = fetchModels(profile, apiKey)
         if (modelsRes.isSuccess) {
             val models = modelsRes.getOrDefault(emptyList())
@@ -108,7 +127,6 @@ class OpenAICompatibleAdapter(
             return@withContext ConnectionTestResult(err.status, err.message ?: "Invalid API Key")
         }
 
-        // Fallback: minimal 1-message probe if provider does not expose GET /models
         val probe = sendChat(
             profile = profile,
             apiKey = apiKey,
@@ -179,7 +197,8 @@ class OpenAICompatibleAdapter(
 
     internal fun buildChatPayload(
         profile: ProviderProfile,
-        messages: List<ApiChatMessage>
+        messages: List<ApiChatMessage>,
+        tools: List<AIToolSpec> = emptyList()
     ): JSONObject {
         val payload = JSONObject()
         GatewayHttpSupport.parseJsonObjectSafe(profile.customConfigJson)?.let { custom ->
@@ -202,6 +221,24 @@ class OpenAICompatibleAdapter(
                 }
             }
         )
+        if (tools.isNotEmpty()) {
+            val toolsArray = JSONArray().apply {
+                tools.forEach { spec ->
+                    val paramsObj = runCatching { JSONObject(spec.parametersSchemaJson) }
+                        .getOrElse { JSONObject("""{"type":"object","properties":{}}""") }
+                    put(JSONObject().apply {
+                        put("type", "function")
+                        put("function", JSONObject().apply {
+                            put("name", spec.name)
+                            put("description", spec.description)
+                            put("parameters", paramsObj)
+                        })
+                    })
+                }
+            }
+            payload.put("tools", toolsArray)
+            payload.put("tool_choice", "auto")
+        }
         return payload
     }
 
@@ -214,18 +251,31 @@ class OpenAICompatibleAdapter(
         return try {
             val json = JSONObject(rawBody)
             val firstChoice = json.optJSONArray("choices")?.optJSONObject(0)
-            val content = firstChoice?.optJSONObject("message")?.optString("content")?.trim()
-            if (content.isNullOrEmpty()) {
+            val messageObj = firstChoice?.optJSONObject("message")
+
+            // CRITICAL FIX: org.json optString() returns literal "null" when JSON value is null
+            val content = messageObj?.safeNonNullString("content")
+                ?: messageObj?.safeNonNullString("reasoning_content")
+                ?: ""
+
+            val parsedToolCalls = parseNativeToolCalls(messageObj)
+
+            if (content.isBlank() && parsedToolCalls.isEmpty()) {
                 Result.failure(
-                    GatewayHttpException(ConnectionStatus.UNSUPPORTED_FORMAT, false, "No message content in response.")
+                    GatewayHttpException(
+                        ConnectionStatus.UNSUPPORTED_FORMAT,
+                        false,
+                        "Provider returned no text or tool call (finish_reason=${firstChoice?.safeNonNullString("finish_reason") ?: "unknown"})."
+                    )
                 )
             } else {
                 Result.success(
                     AIResponse(
                         text = content,
-                        modelUsed = json.optString("model").takeIf { it.isNotBlank() } ?: profile.modelName,
+                        modelUsed = json.safeNonNullString("model") ?: profile.modelName,
                         providerName = profile.displayName,
-                        finishReason = firstChoice.optString("finish_reason").takeIf { it.isNotBlank() }
+                        finishReason = firstChoice?.safeNonNullString("finish_reason"),
+                        toolCalls = parsedToolCalls
                     )
                 )
             }
@@ -234,5 +284,25 @@ class OpenAICompatibleAdapter(
                 GatewayHttpException(ConnectionStatus.UNSUPPORTED_FORMAT, false, "Failed to parse provider JSON.", e)
             )
         }
+    }
+
+    private fun parseNativeToolCalls(messageObj: JSONObject?): List<AIToolCall> {
+        if (messageObj == null || messageObj.isNull("tool_calls")) return emptyList()
+        val arr = messageObj.optJSONArray("tool_calls") ?: return emptyList()
+        val result = mutableListOf<AIToolCall>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val fn = item.optJSONObject("function") ?: continue
+            val name = fn.safeNonNullString("name") ?: continue
+            val args = fn.safeNonNullString("arguments") ?: "{}"
+            val id = item.safeNonNullString("id") ?: ""
+            result.add(AIToolCall(name = name, argumentsJson = args, id = id))
+        }
+        return result
+    }
+
+    private fun JSONObject.safeNonNullString(key: String): String? {
+        if (isNull(key)) return null
+        return optString(key, "").trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
     }
 }

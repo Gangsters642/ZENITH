@@ -32,6 +32,7 @@ data class RegisteredTool(
     val name: String,
     val purpose: String,
     val inputSchema: String,
+    val parametersSchemaJson: String = """{"type":"object","properties":{}}""",
     val permissionRequirement: String = "None",
     val isAvailable: () -> Boolean = { true },
     val handler: suspend (args: JSONObject, ctx: ToolExecutionContext) -> ToolExecutionResult

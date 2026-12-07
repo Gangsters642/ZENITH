@@ -3,6 +3,10 @@ package com.zenith.assistant
 import com.zenith.assistant.ai.AIProvider
 import com.zenith.assistant.ai.AIRequest
 import com.zenith.assistant.ai.AIResponse
+import com.zenith.assistant.ai.AIToolCall
+import com.zenith.assistant.ai.adapters.OpenAICompatibleAdapter
+import com.zenith.assistant.domain.model.ProviderProfile
+import com.zenith.assistant.domain.model.ProviderType
 import com.zenith.assistant.brain.ZenithBrainCore
 import com.zenith.assistant.brain.tools.BrainToolCallParser
 import com.zenith.assistant.brain.tools.RegisteredTool
@@ -207,5 +211,47 @@ class Phase3_1ToolAndMemoryTest {
         assertEquals("search_memory", parsed.toolCalls.first().toolName)
         assertEquals("Retail", parsed.toolCalls.first().args.getString("query"))
         assertEquals("", parsed.visibleTextWithoutTags)
+    }
+
+    @Test
+    fun nativeOpenAiToolCallWithNullContentParsesCleanlyAndNeverShowsNull() {
+        val adapter = OpenAICompatibleAdapter()
+        val profile = ProviderProfile(
+            displayName = "OpenAI-Compatible",
+            providerType = ProviderType.OPENAI_COMPATIBLE,
+            baseUrl = "https://example.com/v1",
+            endpointPath = "/chat/completions",
+            modelName = "deepseek-v4.1-flash-free"
+        )
+        val rawJson = """
+            {
+              "model": "deepseek-v4.1-flash-free",
+              "choices": [
+                {
+                  "finish_reason": "tool_calls",
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                          "name": "update_app_settings",
+                          "arguments": "{\"themeStyle\":\"ELECTRIC_BLUE\"}"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = adapter.parseChatResponse(rawJson, profile).getOrThrow()
+        assertEquals("", parsed.text)
+        assertEquals(1, parsed.toolCalls.size)
+        assertEquals("update_app_settings", parsed.toolCalls.first().name)
+        assertTrue(parsed.toolCalls.first().argumentsJson.contains("ELECTRIC_BLUE"))
     }
 }

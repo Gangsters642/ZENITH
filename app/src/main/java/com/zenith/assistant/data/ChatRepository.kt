@@ -3,7 +3,9 @@ package com.zenith.assistant.data
 import com.zenith.assistant.ai.AIProvider
 import com.zenith.assistant.ai.AIRequest
 import com.zenith.assistant.brain.ZenithBrainCore
+import com.zenith.assistant.brain.tools.ParsedToolCall
 import com.zenith.assistant.brain.tools.ToolExecutionStatus
+import org.json.JSONObject
 import com.zenith.assistant.data.local.ConversationDao
 import com.zenith.assistant.data.local.ConversationEntity
 import com.zenith.assistant.data.local.MessageEntity
@@ -121,11 +123,13 @@ class ChatRepository(
         val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings)
         val workingConversation = conversationDao.getMessages(convId).map { it.toDomain() }.toMutableList()
 
+        val registeredToolSpecs = brainCore.toolRegistry.toAIToolSpecs()
         val firstRequest = AIRequest(
             conversation = workingConversation,
             settings = effectiveSettings,
             memoryContext = preparedBrain.retrievedMemories,
-            preparedSystemPrompt = preparedBrain.systemPrompt
+            preparedSystemPrompt = preparedBrain.systemPrompt,
+            availableTools = registeredToolSpecs
         )
 
         val firstResult = try {
@@ -138,15 +142,21 @@ class ChatRepository(
             return persistAndFail(convId, error)
         }
 
+        var currentResponse = initialResponse
         var finalRawText = initialResponse.text
         val isMock = initialResponse.modelUsed == "mock-offline"
         val fallbackNotice = initialResponse.fallbackReason
         val toolNotices = mutableListOf<String>()
 
-        // Real Brain Tool Execution Loop (up to 2 verified tool rounds)
+        // Real Brain Tool Execution Loop: supports BOTH native OpenAI tool_calls AND XML <zenith_tool_call>
         var round = 0
         while (!isMock && round < 2) {
-            val toolCalls = brainCore.extractToolCalls(finalRawText)
+            val nativeCalls = currentResponse.toolCalls.map { tc ->
+                val argsObj = runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() }
+                ParsedToolCall(toolName = tc.name, args = argsObj)
+            }
+            val xmlCalls = brainCore.extractToolCalls(finalRawText)
+            val toolCalls = if (nativeCalls.isNotEmpty()) nativeCalls else xmlCalls
             if (toolCalls.isEmpty()) break
 
             val executionResults = brainCore.executeToolCalls(toolCalls, convId)
@@ -155,8 +165,10 @@ class ChatRepository(
                 toolNotices.add("[$tag: ${r.toolName}] ${r.summary}")
             }
 
-            // Append transient tool call + verified results for follow-up Brain turn
-            workingConversation.add(ChatMessage(conversationId = convId, content = finalRawText, sender = MessageSender.AI))
+            val assistantCallSummary = finalRawText.ifBlank {
+                "Invoked ZENITH tools: ${toolCalls.joinToString(", ") { it.toolName }}"
+            }
+            workingConversation.add(ChatMessage(conversationId = convId, content = assistantCallSummary, sender = MessageSender.AI))
             workingConversation.add(
                 ChatMessage(
                     conversationId = convId,
@@ -165,13 +177,13 @@ class ChatRepository(
                 )
             )
 
-            // Re-prepare context so freshly deleted/saved memories are reflected immediately
             val refreshedBrain = brainCore.prepareContext(cleaned, effectiveSettings)
             val followUpRequest = AIRequest(
                 conversation = workingConversation,
                 settings = effectiveSettings,
                 memoryContext = refreshedBrain.retrievedMemories,
-                preparedSystemPrompt = refreshedBrain.systemPrompt
+                preparedSystemPrompt = refreshedBrain.systemPrompt,
+                availableTools = if (round == 0) registeredToolSpecs else emptyList()
             )
 
             val followUp = try {
@@ -180,10 +192,15 @@ class ChatRepository(
                 throw ce
             }
 
-            finalRawText = followUp.fold(
-                onSuccess = { it.text },
-                onFailure = { brainCore.buildFallbackVerifiedSummary(executionResults) }
-            )
+            if (followUp.isSuccess) {
+                currentResponse = followUp.getOrThrow()
+                finalRawText = currentResponse.text.ifBlank {
+                    brainCore.buildFallbackVerifiedSummary(executionResults)
+                }
+            } else {
+                finalRawText = brainCore.buildFallbackVerifiedSummary(executionResults)
+                break
+            }
             round++
         }
 

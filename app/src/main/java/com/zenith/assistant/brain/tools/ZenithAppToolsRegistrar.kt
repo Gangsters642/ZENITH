@@ -54,6 +54,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "save_memory",
+                parametersSchemaJson = """{"type":"object","properties":{"content":{"type":"string"},"category":{"type":"string","enum":["OWNER_PROFILE","PREFERENCE","IMPORTANT_FACT","PROJECTS_GOALS","CONVERSATION_SUMMARY","REMINDER_CONTEXT"]},"importance":{"type":"integer","minimum":1,"maximum":5},"tags":{"type":"array","items":{"type":"string"}}},"required":["content"]}""",
                 purpose = "Save or update a persistent long-term memory in ZENITH Memory Vault.",
                 inputSchema = """{"content":"string","category":"OWNER_PROFILE|PREFERENCE|IMPORTANT_FACT|PROJECTS_GOALS|CONVERSATION_SUMMARY|REMINDER_CONTEXT","importance":1..5,"tags":["string"]}""",
                 handler = { args, ctx ->
@@ -92,6 +93,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "search_memory",
+                parametersSchemaJson = """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""",
                 purpose = "Search persistent memories in Memory Vault by keyword or tag.",
                 inputSchema = """{"query":"string"}""",
                 handler = { args, _ ->
@@ -120,6 +122,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "list_memories",
+                parametersSchemaJson = """{"type":"object","properties":{"category":{"type":"string"}}}""",
                 purpose = "List all persistent memories currently stored in the Memory Vault.",
                 inputSchema = """{"category":"optional category name"}""",
                 handler = { args, _ ->
@@ -150,6 +153,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "get_memory_details",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
                 purpose = "Retrieve full details of a single memory by ID.",
                 inputSchema = """{"id":"memory_id"}""",
                 handler = { args, _ ->
@@ -179,6 +183,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "update_memory",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"string"},"query":{"type":"string"},"content":{"type":"string"},"category":{"type":"string"},"importance":{"type":"integer","minimum":1,"maximum":5}}}""",
                 purpose = "Update an existing memory by ID (or by matching query if ID not provided).",
                 inputSchema = """{"id":"optional memory_id","query":"optional match query","content":"new content","category":"optional","importance":1..5}""",
                 handler = { args, _ ->
@@ -230,6 +235,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "delete_memory",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"string"},"query":{"type":"string"},"category":{"type":"string"}}}""",
                 purpose = "Permanently delete a specific memory by ID or matching keyword/category from the SQLite database.",
                 inputSchema = """{"id":"optional memory_id","query":"optional keyword","category":"optional category"}""",
                 handler = { args, _ ->
@@ -290,6 +296,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "delete_all_memories",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Transaction-safely erase ALL persistent memories in Memory Vault and verify database is empty (does NOT delete chat history, API keys, or settings).",
                 inputSchema = """{}""",
                 handler = { _, _ ->
@@ -324,6 +331,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "list_conversations",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "List saved chat conversations in ZENITH.",
                 inputSchema = """{}""",
                 handler = { _, _ ->
@@ -348,6 +356,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "get_app_settings",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Read current ZENITH Brain, Voice, and Theme settings (never exposes API keys).",
                 inputSchema = """{}""",
                 handler = { _, _ ->
@@ -374,6 +383,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "update_app_settings",
+                parametersSchemaJson = """{"type":"object","properties":{"preferredLanguage":{"type":"string","enum":["AUTO","ENGLISH","ROMAN_URDU","URDU","HINDI","HINGLISH"]},"responseStyle":{"type":"string","enum":["BALANCED","CONCISE","DETAILED","CASUAL"]},"memoryEnabled":{"type":"boolean"},"contextMessageLimit":{"type":"integer","minimum":4,"maximum":30},"voiceLanguage":{"type":"string","enum":["ENGLISH_US","HINDI_IN","URDU_PK"]},"ttsSpeechRate":{"type":"number","minimum":0.5,"maximum":2.0},"themeStyle":{"type":"string","enum":["NEON_CYAN","ELECTRIC_BLUE","QUANTUM_PURPLE"]}}}""",
                 purpose = "Update real ZENITH app settings (preferredLanguage, responseStyle, memoryEnabled, contextMessageLimit, voiceLanguage, ttsSpeechRate, themeStyle).",
                 inputSchema = """{"preferredLanguage":"AUTO|ENGLISH|ROMAN_URDU|URDU|HINDI|HINGLISH","responseStyle":"BALANCED|CONCISE|DETAILED|CASUAL","memoryEnabled":true,"contextMessageLimit":4..30,"voiceLanguage":"ENGLISH_US|HINDI_IN|URDU_PK","ttsSpeechRate":0.5..2.0,"themeStyle":"NEON_CYAN|ELECTRIC_BLUE|QUANTUM_PURPLE"}""",
                 handler = { args, _ ->
@@ -449,6 +459,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "list_providers",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "List configured AI provider profiles (names, models, status — never API keys).",
                 inputSchema = """{}""",
                 handler = { _, _ ->
@@ -480,6 +491,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "switch_active_provider",
+                parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}},"required":["nameOrId"]}""",
                 purpose = "Switch ZENITH's active AI provider to another saved profile by displayName or id.",
                 inputSchema = """{"nameOrId":"string"}""",
                 handler = { args, _ ->
@@ -506,6 +518,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "test_provider_connection",
+                parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}}}""",
                 purpose = "Run a real network connection test against a saved AI provider profile.",
                 inputSchema = """{"nameOrId":"optional; defaults to active provider"}""",
                 handler = { args, _ ->
@@ -543,6 +556,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "speak_text",
+                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
                 purpose = "Speak text aloud using ZENITH's Android Text-to-Speech engine.",
                 inputSchema = """{"text":"string"}""",
                 handler = { args, _ ->
@@ -561,6 +575,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "stop_speaking",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Stop active Text-to-Speech playback.",
                 inputSchema = """{}""",
                 handler = { _, _ ->
@@ -575,6 +590,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "check_for_updates",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Check GitHub Releases for a newer stable ZENITH APK version.",
                 inputSchema = """{}""",
                 handler = { _, _ ->
