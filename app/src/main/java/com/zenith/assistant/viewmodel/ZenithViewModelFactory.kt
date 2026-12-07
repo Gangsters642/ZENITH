@@ -43,6 +43,14 @@ class ZenithViewModelFactory(
                     container.aiGatewayManager,
                     container.textToSpeechManager
                 ) as T
+            modelClass.isAssignableFrom(UpdateViewModel::class.java) ->
+                UpdateViewModel(
+                    container.appContext,
+                    container.gitHubReleaseService,
+                    container.apkDownloader,
+                    container.apkVerifier,
+                    container.apkInstaller
+                ) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

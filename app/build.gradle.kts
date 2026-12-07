@@ -5,6 +5,16 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val releaseKeystorePath: String? = System.getenv("ZENITH_KEYSTORE_PATH")
+val releaseKeystorePassword: String? = System.getenv("ZENITH_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String? = System.getenv("ZENITH_KEY_ALIAS")
+val releaseKeyPassword: String? = System.getenv("ZENITH_KEY_PASSWORD")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    !releaseKeystorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank() &&
+    file(releaseKeystorePath).exists()
+
 android {
     namespace = "com.zenith.assistant"
     compileSdk = 35
@@ -14,20 +24,43 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 5
-        versionName = "1.4.0-phase3-brain"
+        versionName = "1.4.0"
+
+        buildConfigField("String", "GITHUB_OWNER", "\"Gangsters642\"")
+        buildConfigField("String", "GITHUB_REPO", "\"ZENITH\"")
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // If persistent keystore is provided in CI, sign debug too so updates stay compatible
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -42,6 +75,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

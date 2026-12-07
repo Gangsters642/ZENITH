@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zenith.assistant.BuildConfig
 import com.zenith.assistant.ai.UrlBuilder
 import com.zenith.assistant.domain.model.AuthMethod
 import com.zenith.assistant.domain.model.ConnectionMode
@@ -77,7 +78,8 @@ private val StatusAmber = Color(0xFFFFB74D)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onOpenUpdates: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val form = state.form
@@ -562,6 +564,30 @@ fun SettingsScreen(
                             label = { Text(style.displayName) }
                         )
                     }
+                }
+            }
+
+
+            // 6. SYSTEM -> UPDATES (ZENITH Update Center)
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenUpdates
+            ) {
+                Text("SYSTEM", style = MaterialTheme.typography.labelMedium, color = primary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Updates • ZENITH Update Center", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Installed v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) • Tap to check GitHub Releases",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Text("OPEN", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.Bold)
                 }
             }
 

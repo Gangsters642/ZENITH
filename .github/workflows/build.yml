@@ -1,12 +1,14 @@
-name: Build & Test ZENITH APK
+name: ZENITH CI Build & Tests
 
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,19 +20,32 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Gradle 8.10.2
+      - name: Setup Gradle 8.10.2 with Caching
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+          cache-read-only: false
+
+      - name: Decode Persistent Keystore (if configured in Secrets)
+        if: ${{ secrets.ZENITH_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ZENITH_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenith-release.jks"
+          echo "ZENITH_KEYSTORE_PATH=$RUNNER_TEMP/zenith-release.jks" >> "$GITHUB_ENV"
 
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --stacktrace
 
       - name: Build Debug APK
+        env:
+          ZENITH_KEYSTORE_PASSWORD: ${{ secrets.ZENITH_KEYSTORE_PASSWORD }}
+          ZENITH_KEY_ALIAS: ${{ secrets.ZENITH_KEY_ALIAS }}
+          ZENITH_KEY_PASSWORD: ${{ secrets.ZENITH_KEY_PASSWORD }}
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload Debug APK
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zenith-phase3-debug-apk
+          name: zenith-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk

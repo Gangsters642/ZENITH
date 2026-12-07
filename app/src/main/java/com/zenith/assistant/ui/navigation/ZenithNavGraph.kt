@@ -9,11 +9,13 @@ import com.zenith.assistant.ui.screens.ChatScreen
 import com.zenith.assistant.ui.screens.HomeScreen
 import com.zenith.assistant.ui.screens.MemoryVaultScreen
 import com.zenith.assistant.ui.screens.SettingsScreen
+import com.zenith.assistant.ui.screens.UpdateCenterScreen
 import com.zenith.assistant.ui.screens.VoiceScreen
 import com.zenith.assistant.viewmodel.ChatViewModel
 import com.zenith.assistant.viewmodel.HomeViewModel
 import com.zenith.assistant.viewmodel.MemoryViewModel
 import com.zenith.assistant.viewmodel.SettingsViewModel
+import com.zenith.assistant.viewmodel.UpdateViewModel
 import com.zenith.assistant.viewmodel.VoiceViewModel
 import com.zenith.assistant.viewmodel.ZenithViewModelFactory
 
@@ -23,6 +25,7 @@ object ZenithRoutes {
     const val VOICE = "voice"
     const val MEMORY = "memory"
     const val SETTINGS = "settings"
+    const val UPDATES = "updates"
 }
 
 @Composable
@@ -71,6 +74,15 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
         composable(ZenithRoutes.SETTINGS) {
             val vm: SettingsViewModel = viewModel(factory = factory)
             SettingsScreen(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenUpdates = { navController.navigate(ZenithRoutes.UPDATES) }
+            )
+        }
+
+        composable(ZenithRoutes.UPDATES) {
+            val vm: UpdateViewModel = viewModel(factory = factory)
+            UpdateCenterScreen(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() }
             )

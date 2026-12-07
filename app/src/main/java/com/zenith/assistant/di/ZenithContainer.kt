@@ -11,9 +11,21 @@ import com.zenith.assistant.memory.MemoryExtractor
 import com.zenith.assistant.memory.MemoryManager
 import com.zenith.assistant.security.AndroidKeystoreApiKeyVault
 import com.zenith.assistant.speech.SpeechRecognitionManager
+import com.zenith.assistant.remote.RemoteConfigRepository
 import com.zenith.assistant.speech.TextToSpeechManager
+import com.zenith.assistant.update.ApkDownloader
+import com.zenith.assistant.update.ApkInstaller
+import com.zenith.assistant.update.ApkVerifier
+import com.zenith.assistant.update.GitHubReleaseService
 
 class ZenithContainer(appContext: Context) {
+    val appContext: Context = appContext.applicationContext
+    val gitHubReleaseService = GitHubReleaseService()
+    val apkDownloader = ApkDownloader(appContext)
+    val apkVerifier = ApkVerifier(appContext)
+    val apkInstaller = ApkInstaller(appContext)
+    val remoteConfigRepository = RemoteConfigRepository()
+
     val database = ZenithDatabase.getInstance(appContext)
     val settingsRepository = SettingsRepository(appContext)
     val apiKeyVault = AndroidKeystoreApiKeyVault(appContext)
