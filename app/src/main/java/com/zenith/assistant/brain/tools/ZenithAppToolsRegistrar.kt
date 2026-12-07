@@ -785,7 +785,7 @@ object ZenithAppToolsRegistrar {
                 handler = { args, _ ->
                     val target = args.optString("nameOrId").trim()
                     val activeId = settingsRepository.settingsFlow.first().activeProviderId
-                    val profile = if (target.isNotEmpty()) findProfile(target) else providerRepository.getProfileById(activeId)
+                    val profile = (if (target.isNotEmpty()) findProfile(target) else providerRepository.getProfileById(activeId))
                         ?: return@RegisteredTool ToolExecutionResult(
                             toolName = "test_provider_connection",
                             status = ToolExecutionStatus.FAILED,
