@@ -39,5 +39,6 @@ data class AppSettings(
     val preferredLanguage: BrainLanguage = BrainLanguage.AUTO,
     val responseStyle: ResponseStyle = ResponseStyle.BALANCED,
     val memoryEnabled: Boolean = true,
-    val contextMessageLimit: Int = 16
+    val contextMessageLimit: Int = 16,
+    val automationEnabled: Boolean = true
 )

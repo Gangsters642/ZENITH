@@ -2,6 +2,9 @@ package com.zenith.assistant.brain.tools
 
 import com.zenith.assistant.BuildConfig
 import com.zenith.assistant.ai.AIGatewayManager
+import com.zenith.assistant.automation.AutomationActionResult
+import com.zenith.assistant.automation.AutomationGateway
+import com.zenith.assistant.automation.GlobalActionType
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
 import com.zenith.assistant.data.SettingsRepository
@@ -35,6 +38,7 @@ object ZenithAppToolsRegistrar {
         aiGatewayManager: AIGatewayManager? = null,
         ttsManager: TextToSpeechManager? = null,
         releaseService: GitHubReleaseService? = null,
+        automationGateway: AutomationGateway? = null,
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
@@ -53,6 +57,9 @@ object ZenithAppToolsRegistrar {
         }
         if (releaseService != null) {
             registerUpdateTools(registry, releaseService)
+        }
+        if (automationGateway != null) {
+            registerAutomationTools(registry, automationGateway)
         }
         if (enableNavigationTool) {
             registerNavigationTools(registry)
@@ -878,11 +885,197 @@ object ZenithAppToolsRegistrar {
         )
     }
 
+
+    private fun registerAutomationTools(registry: ZenithToolRegistry, automation: AutomationGateway) {
+        fun mapResult(toolName: String, res: AutomationActionResult, extra: JSONObject = JSONObject()): ToolExecutionResult {
+            val status = when {
+                res.success -> ToolExecutionStatus.COMPLETED
+                res.requiresPermission -> ToolExecutionStatus.REQUIRES_PERMISSION_OR_CONFIRMATION
+                else -> ToolExecutionStatus.FAILED
+            }
+            return ToolExecutionResult(toolName, status, res.message, extra.toString())
+        }
+
+        registry.register(
+            RegisteredTool(
+                name = "get_automation_status",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Check live status of ZENITH Android Automation master toggle, Accessibility Service, and Notification Access.",
+                inputSchema = "{}",
+                handler = { _, _ ->
+                    val st = automation.getPermissionStatus()
+                    val data = JSONObject().apply {
+                        put("automationMasterEnabled", st.automationMasterEnabled)
+                        put("accessibilityServiceRunning", st.accessibilityServiceRunning)
+                        put("notificationListenerRunning", st.notificationListenerRunning)
+                        put("canInstallPackages", st.canInstallPackages)
+                    }
+                    ToolExecutionResult(
+                        "get_automation_status",
+                        ToolExecutionStatus.COMPLETED,
+                        "Master=${st.automationMasterEnabled}, Accessibility=${st.accessibilityServiceRunning}, Notifications=${st.notificationListenerRunning}.",
+                        data.toString()
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "list_installed_apps",
+                parametersSchemaJson = """{"type":"object","properties":{"query":{"type":"string","description":"Optional search filter"}}}""",
+                purpose = "List installed launchable Android apps on the device.",
+                inputSchema = """{"query":"optional"}""",
+                handler = { args, _ ->
+                    val q = args.optString("query", "")
+                    val apps = automation.listInstalledApps(q)
+                    val arr = JSONArray().apply {
+                        apps.take(30).forEach { a -> put(JSONObject().put("name", a.appName).put("package", a.packageName)) }
+                    }
+                    ToolExecutionResult(
+                        "list_installed_apps",
+                        ToolExecutionStatus.COMPLETED,
+                        "Found ${apps.size} installed app(s).",
+                        JSONObject().put("count", apps.size).put("apps", arr).toString()
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "open_android_app",
+                parametersSchemaJson = """{"type":"object","properties":{"appNameOrPackage":{"type":"string"}},"required":["appNameOrPackage"]}""",
+                purpose = "Launch an installed Android application by its display name or package ID.",
+                inputSchema = """{"appNameOrPackage":"string"}""",
+                handler = { args, _ ->
+                    mapResult("open_android_app", automation.openApp(args.optString("appNameOrPackage")))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "perform_global_action",
+                parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["HOME","BACK","RECENTS","NOTIFICATIONS","QUICK_SETTINGS","LOCK_SCREEN"]}},"required":["action"]}""",
+                purpose = "Perform an Android global navigation action via ZENITH Accessibility Service.",
+                inputSchema = """{"action":"HOME|BACK|RECENTS|NOTIFICATIONS|QUICK_SETTINGS|LOCK_SCREEN"}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    val raw = args.optString("action").trim().uppercase()
+                    val action = runCatching { GlobalActionType.valueOf(raw) }.getOrNull()
+                        ?: return@RegisteredTool ToolExecutionResult("perform_global_action", ToolExecutionStatus.FAILED, "Unknown global action '$raw'.")
+                    mapResult("perform_global_action", automation.performGlobalAction(action))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "read_current_screen",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Read visible text elements from the currently active Android window via ZENITH Accessibility Service.",
+                inputSchema = "{}",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { _, _ ->
+                    val (res, lines) = automation.readCurrentScreen()
+                    mapResult("read_current_screen", res, JSONObject().put("elements", JSONArray(lines)))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "click_screen_element",
+                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
+                purpose = "Tap a visible accessible UI element matching the given text via ZENITH Accessibility Service.",
+                inputSchema = """{"text":"string"}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("click_screen_element", automation.clickScreenElement(args.optString("text")))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "list_active_notifications",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "List current active device notifications via ZENITH Notification Access.",
+                inputSchema = "{}",
+                permissionRequirement = "Android Notification Access",
+                handler = { _, _ ->
+                    val (res, items) = automation.listActiveNotifications()
+                    val arr = JSONArray().apply {
+                        items.forEach { n ->
+                            put(JSONObject().apply {
+                                put("key", n.key)
+                                put("packageName", n.packageName)
+                                put("title", n.title)
+                                put("text", n.text)
+                            })
+                        }
+                    }
+                    mapResult("list_active_notifications", res, JSONObject().put("count", items.size).put("notifications", arr))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "dismiss_notification",
+                parametersSchemaJson = """{"type":"object","properties":{"key":{"type":"string"}},"required":["key"]}""",
+                purpose = "Dismiss a specific active device notification by its key via ZENITH Notification Access.",
+                inputSchema = """{"key":"notification_key"}""",
+                permissionRequirement = "Android Notification Access",
+                handler = { args, _ ->
+                    mapResult("dismiss_notification", automation.dismissNotification(args.optString("key")))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_alarm",
+                parametersSchemaJson = """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}""",
+                purpose = "Open Android Clock to set an alarm at the requested 24-hour time.",
+                inputSchema = """{"hour":0..23,"minute":0..59,"label":"optional"}""",
+                handler = { args, _ ->
+                    mapResult("set_alarm", automation.setAlarm(args.optInt("hour", -1), args.optInt("minute", -1), args.optString("label", "")))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_timer",
+                parametersSchemaJson = """{"type":"object","properties":{"seconds":{"type":"integer","minimum":1,"maximum":86400},"label":{"type":"string"}},"required":["seconds"]}""",
+                purpose = "Open Android Clock to start a countdown timer in seconds.",
+                inputSchema = """{"seconds":1..86400,"label":"optional"}""",
+                handler = { args, _ ->
+                    mapResult("set_timer", automation.setTimer(args.optInt("seconds", 0), args.optString("label", "")))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "open_device_settings",
+                parametersSchemaJson = """{"type":"object","properties":{"section":{"type":"string","enum":["GENERAL","ACCESSIBILITY","NOTIFICATIONS","WIFI","BLUETOOTH","DISPLAY","SOUND","BATTERY"]}},"required":["section"]}""",
+                purpose = "Open a specific Android system settings screen.",
+                inputSchema = """{"section":"GENERAL|ACCESSIBILITY|NOTIFICATIONS|WIFI|BLUETOOTH|DISPLAY|SOUND|BATTERY"}""",
+                handler = { args, _ ->
+                    mapResult("open_device_settings", automation.openDeviceSettings(args.optString("section", "GENERAL")))
+                }
+            )
+        )
+    }
+
     private fun registerNavigationTools(registry: ZenithToolRegistry) {
         registry.register(
             RegisteredTool(
                 name = "navigate_to_screen",
-                parametersSchemaJson = """{"type":"object","properties":{"screen":{"type":"string","enum":["HOME","CHAT","VOICE","MEMORY","SETTINGS","UPDATES"]}},"required":["screen"]}""",
+                parametersSchemaJson = """{"type":"object","properties":{"screen":{"type":"string","enum":["HOME","CHAT","VOICE","MEMORY","SETTINGS","UPDATES","AUTOMATION"]}},"required":["screen"]}""",
                 purpose = "Open a specific screen inside the ZENITH app (HOME, CHAT, VOICE, MEMORY, SETTINGS, or UPDATES).",
                 inputSchema = """{"screen":"HOME|CHAT|VOICE|MEMORY|SETTINGS|UPDATES"}""",
                 handler = { args, _ ->
@@ -894,6 +1087,7 @@ object ZenithAppToolsRegistrar {
                         "MEMORY", "MEMORY_VAULT" -> ZenithRoutes.MEMORY
                         "SETTINGS" -> ZenithRoutes.SETTINGS
                         "UPDATES", "UPDATE_CENTER" -> ZenithRoutes.UPDATES
+                        "AUTOMATION", "AUTOMATION_HUB" -> ZenithRoutes.AUTOMATION
                         else -> null
                     } ?: return@RegisteredTool ToolExecutionResult(
                         toolName = "navigate_to_screen",

@@ -79,7 +79,8 @@ private val StatusAmber = Color(0xFFFFB74D)
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit,
-    onOpenUpdates: () -> Unit = {}
+    onOpenUpdates: () -> Unit = {},
+    onOpenAutomation: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val form = state.form
@@ -567,6 +568,30 @@ fun SettingsScreen(
                 }
             }
 
+
+
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenAutomation
+            ) {
+                Text("ANDROID AUTOMATION", style = MaterialTheme.typography.labelMedium, color = primary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Automation Hub & OS Permissions", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (state.settings.automationEnabled) "Master Switch ON • Tap to manage Accessibility & Notifications"
+                            else "Master Switch OFF • Tap to enable Android Automation",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Text("OPEN", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.Bold)
+                }
+            }
 
             // 6. SYSTEM -> UPDATES (ZENITH Update Center)
             GlassCard(

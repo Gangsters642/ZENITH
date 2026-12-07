@@ -36,6 +36,7 @@ class SettingsRepository(private val context: Context) {
         val RESPONSE_STYLE = stringPreferencesKey("response_style")
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
         val CONTEXT_MESSAGE_LIMIT = intPreferencesKey("context_message_limit")
+        val AUTOMATION_ENABLED = booleanPreferencesKey("automation_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.zenithDataStore.data
@@ -63,6 +64,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.RESPONSE_STYLE] = updated.responseStyle.name
             prefs[Keys.MEMORY_ENABLED] = updated.memoryEnabled
             prefs[Keys.CONTEXT_MESSAGE_LIMIT] = updated.contextMessageLimit.coerceIn(4, 30)
+            prefs[Keys.AUTOMATION_ENABLED] = updated.automationEnabled
         }
     }
 
@@ -88,7 +90,8 @@ class SettingsRepository(private val context: Context) {
                 ?.let { runCatching { ResponseStyle.valueOf(it) }.getOrNull() }
                 ?: ResponseStyle.BALANCED,
             memoryEnabled = prefs[Keys.MEMORY_ENABLED] ?: true,
-            contextMessageLimit = (prefs[Keys.CONTEXT_MESSAGE_LIMIT] ?: 16).coerceIn(4, 30)
+            contextMessageLimit = (prefs[Keys.CONTEXT_MESSAGE_LIMIT] ?: 16).coerceIn(4, 30),
+            automationEnabled = prefs[Keys.AUTOMATION_ENABLED] ?: true
         )
     }
 }

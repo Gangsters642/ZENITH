@@ -6,12 +6,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.zenith.assistant.ui.screens.AutomationScreen
 import com.zenith.assistant.ui.screens.ChatScreen
 import com.zenith.assistant.ui.screens.HomeScreen
 import com.zenith.assistant.ui.screens.MemoryVaultScreen
 import com.zenith.assistant.ui.screens.SettingsScreen
 import com.zenith.assistant.ui.screens.UpdateCenterScreen
 import com.zenith.assistant.ui.screens.VoiceScreen
+import com.zenith.assistant.viewmodel.AutomationViewModel
 import com.zenith.assistant.viewmodel.ChatViewModel
 import com.zenith.assistant.viewmodel.HomeViewModel
 import com.zenith.assistant.viewmodel.MemoryViewModel
@@ -27,6 +29,7 @@ object ZenithRoutes {
     const val MEMORY = "memory"
     const val SETTINGS = "settings"
     const val UPDATES = "updates"
+    const val AUTOMATION = "automation"
 }
 
 @Composable
@@ -54,6 +57,7 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
                 onOpenChat = { navController.navigate(ZenithRoutes.CHAT) },
                 onOpenVoice = { navController.navigate(ZenithRoutes.VOICE) },
                 onOpenMemoryVault = { navController.navigate(ZenithRoutes.MEMORY) },
+                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) },
                 onOpenSettings = { navController.navigate(ZenithRoutes.SETTINGS) }
             )
         }
@@ -87,13 +91,22 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
             SettingsScreen(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
-                onOpenUpdates = { navController.navigate(ZenithRoutes.UPDATES) }
+                onOpenUpdates = { navController.navigate(ZenithRoutes.UPDATES) },
+                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) }
             )
         }
 
         composable(ZenithRoutes.UPDATES) {
             val vm: UpdateViewModel = viewModel(factory = factory)
             UpdateCenterScreen(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ZenithRoutes.AUTOMATION) {
+            val vm: AutomationViewModel = viewModel(factory = factory)
+            AutomationScreen(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() }
             )

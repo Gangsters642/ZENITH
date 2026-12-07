@@ -53,6 +53,7 @@ fun HomeScreen(
     onOpenChat: () -> Unit,
     onOpenVoice: () -> Unit,
     onOpenMemoryVault: () -> Unit,
+    onOpenAutomation: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -254,20 +255,24 @@ fun HomeScreen(
 
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)
+                borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
+                onClick = onOpenAutomation
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Bolt,
-                        contentDescription = null,
+                        contentDescription = "Android Automation Hub",
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(26.dp)
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
-                        Text(text = "Android Automation • Phase 3", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "App launching, smart routines, and hands-free device actions coming soon.",
+                            text = if (state.settings.automationEnabled) "Android Automation • Active" else "Android Automation • Paused",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "App launching, alarms/timers, Accessibility & Notification controls. Tap to configure.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }

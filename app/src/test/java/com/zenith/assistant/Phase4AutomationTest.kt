@@ -1,0 +1,132 @@
+package com.zenith.assistant
+
+import com.zenith.assistant.automation.ActiveNotificationItem
+import com.zenith.assistant.automation.AutomationActionResult
+import com.zenith.assistant.automation.AutomationGateway
+import com.zenith.assistant.automation.AutomationPermissionStatus
+import com.zenith.assistant.automation.GlobalActionType
+import com.zenith.assistant.automation.InstalledAppInfo
+import com.zenith.assistant.brain.tools.ToolExecutionContext
+import com.zenith.assistant.brain.tools.ToolExecutionStatus
+import com.zenith.assistant.brain.tools.ZenithAppToolsRegistrar
+import com.zenith.assistant.brain.tools.ZenithToolRegistry
+import com.zenith.assistant.data.local.MemoryDao
+import com.zenith.assistant.data.local.MemoryEntity
+import com.zenith.assistant.domain.model.MemoryCategory
+import com.zenith.assistant.memory.MemoryManager
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Phase4AutomationTest {
+
+    private class EmptyMemoryDao : MemoryDao {
+        private val f = MutableStateFlow<List<MemoryEntity>>(emptyList())
+        override fun observeAllMemories(): Flow<List<MemoryEntity>> = f
+        override fun observeMemoryCount(): Flow<Int> = f.map { it.size }
+        override suspend fun getAllMemories(): List<MemoryEntity> = emptyList()
+        override suspend fun getMemoryById(id: String): MemoryEntity? = null
+        override suspend fun getMemoriesByCategory(category: MemoryCategory): List<MemoryEntity> = emptyList()
+        override suspend fun getRecentMemories(limit: Int): List<MemoryEntity> = emptyList()
+        override suspend fun getImportantMemories(minImportance: Int, limit: Int): List<MemoryEntity> = emptyList()
+        override suspend fun searchMemories(query: String): List<MemoryEntity> = emptyList()
+        override suspend fun insertMemory(memory: MemoryEntity) {}
+        override suspend fun updateMemory(memory: MemoryEntity) {}
+        override suspend fun deleteMemoryById(id: String) {}
+        override suspend fun clearAllMemories() {}
+    }
+
+    private class FakeAutomationGateway(
+        var accessibilityOn: Boolean = false,
+        var notificationsOn: Boolean = false
+    ) : AutomationGateway {
+        override suspend fun getPermissionStatus() = AutomationPermissionStatus(
+            automationMasterEnabled = true,
+            accessibilityServiceRunning = accessibilityOn,
+            notificationListenerRunning = notificationsOn,
+            canInstallPackages = true
+        )
+        override suspend fun listInstalledApps(query: String) = listOf(
+            InstalledAppInfo("YouTube", "com.google.android.youtube"),
+            InstalledAppInfo("WhatsApp", "com.whatsapp")
+        ).filter { query.isBlank() || it.appName.contains(query, ignoreCase = true) }
+
+        override suspend fun openApp(nameOrPackage: String) =
+            AutomationActionResult(true, message = "Opened $nameOrPackage.")
+
+        override suspend fun performGlobalAction(action: GlobalActionType) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Executed ${action.label}.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility not enabled.")
+
+        override suspend fun readCurrentScreen() =
+            if (accessibilityOn) AutomationActionResult(true, message = "Read 2 elements.") to listOf("Home", "Search")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility not enabled.") to emptyList()
+
+        override suspend fun clickScreenElement(textQuery: String) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Clicked $textQuery.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility not enabled.")
+
+        override suspend fun listActiveNotifications() =
+            if (notificationsOn) AutomationActionResult(true, message = "Found 1 notification.") to listOf(
+                ActiveNotificationItem("k1", "com.whatsapp", "Ali", "Salam!", 1000L)
+            )
+            else AutomationActionResult(false, requiresPermission = true, message = "Notification access not enabled.") to emptyList()
+
+        override suspend fun dismissNotification(key: String) =
+            if (notificationsOn) AutomationActionResult(true, message = "Dismissed $key.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Notification access not enabled.")
+
+        override suspend fun setAlarm(hour: Int, minute: Int, label: String) =
+            AutomationActionResult(true, message = "Alarm set for $hour:$minute.")
+
+        override suspend fun setTimer(seconds: Int, label: String) =
+            AutomationActionResult(true, message = "Timer set for ${seconds}s.")
+
+        override suspend fun openDeviceSettings(section: String) =
+            AutomationActionResult(true, message = "Opened $section settings.")
+    }
+
+    @Test
+    fun automationToolsEnforcePermissionsHonestlyAndExecuteWhenGranted() = runTest {
+        val fakeAuto = FakeAutomationGateway(accessibilityOn = false, notificationsOn = false)
+        val registry = ZenithToolRegistry()
+        ZenithAppToolsRegistrar.registerAll(
+            registry = registry,
+            memoryManager = MemoryManager(EmptyMemoryDao()),
+            automationGateway = fakeAuto
+        )
+
+        val ctx = ToolExecutionContext()
+
+        // 1. Without OS permissions, Accessibility & Notification tools must report REQUIRES_PERMISSION_OR_CONFIRMATION
+        val blockedBack = registry.execute("perform_global_action", JSONObject("""{"action":"BACK"}"""), ctx)
+        assertEquals(ToolExecutionStatus.REQUIRES_PERMISSION_OR_CONFIRMATION, blockedBack.status)
+
+        val blockedNotif = registry.execute("list_active_notifications", JSONObject(), ctx)
+        assertEquals(ToolExecutionStatus.REQUIRES_PERMISSION_OR_CONFIRMATION, blockedNotif.status)
+
+        // 2. App launching & Alarms work without Accessibility Service
+        val launchRes = registry.execute("open_android_app", JSONObject("""{"appNameOrPackage":"YouTube"}"""), ctx)
+        assertEquals(ToolExecutionStatus.COMPLETED, launchRes.status)
+
+        val timerRes = registry.execute("set_timer", JSONObject("""{"seconds":300,"label":"Tea"}"""), ctx)
+        assertEquals(ToolExecutionStatus.COMPLETED, timerRes.status)
+
+        // 3. Once user grants Accessibility & Notification Access, tools execute and return real data
+        fakeAuto.accessibilityOn = true
+        fakeAuto.notificationsOn = true
+
+        val okRead = registry.execute("read_current_screen", JSONObject(), ctx)
+        assertEquals(ToolExecutionStatus.COMPLETED, okRead.status)
+        assertTrue(okRead.dataJson.contains("Search"))
+
+        val okNotif = registry.execute("list_active_notifications", JSONObject(), ctx)
+        assertEquals(ToolExecutionStatus.COMPLETED, okNotif.status)
+        assertTrue(okNotif.dataJson.contains("Ali"))
+    }
+}

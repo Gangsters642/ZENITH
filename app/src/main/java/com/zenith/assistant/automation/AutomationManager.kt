@@ -1,0 +1,136 @@
+package com.zenith.assistant.automation
+
+import android.content.Context
+import android.os.Build
+import com.zenith.assistant.data.SettingsRepository
+import kotlinx.coroutines.flow.first
+
+interface AutomationGateway {
+    suspend fun getPermissionStatus(): AutomationPermissionStatus
+    suspend fun listInstalledApps(query: String): List<InstalledAppInfo>
+    suspend fun openApp(nameOrPackage: String): AutomationActionResult
+    suspend fun performGlobalAction(action: GlobalActionType): AutomationActionResult
+    suspend fun readCurrentScreen(): Pair<AutomationActionResult, List<String>>
+    suspend fun clickScreenElement(textQuery: String): AutomationActionResult
+    suspend fun listActiveNotifications(): Pair<AutomationActionResult, List<ActiveNotificationItem>>
+    suspend fun dismissNotification(key: String): AutomationActionResult
+    suspend fun setAlarm(hour: Int, minute: Int, label: String): AutomationActionResult
+    suspend fun setTimer(seconds: Int, label: String): AutomationActionResult
+    suspend fun openDeviceSettings(section: String): AutomationActionResult
+}
+
+class AutomationManager(
+    private val appContext: Context,
+    private val settingsRepository: SettingsRepository,
+    private val appController: AndroidAppController = AndroidAppController(appContext)
+) : AutomationGateway {
+
+    override suspend fun getPermissionStatus(): AutomationPermissionStatus {
+        val master = settingsRepository.settingsFlow.first().automationEnabled
+        val canInstall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            appContext.packageManager.canRequestPackageInstalls()
+        } else true
+        return AutomationPermissionStatus(
+            automationMasterEnabled = master,
+            accessibilityServiceRunning = ZenithAccessibilityService.isConnected(),
+            notificationListenerRunning = ZenithNotificationListenerService.isConnected(),
+            canInstallPackages = canInstall
+        )
+    }
+
+    private suspend fun requireMasterEnabled(): AutomationActionResult? {
+        val enabled = settingsRepository.settingsFlow.first().automationEnabled
+        return if (!enabled) {
+            AutomationActionResult(
+                success = false,
+                requiresPermission = true,
+                message = "Android Automation is currently turned OFF in ZENITH Automation Hub / Settings."
+            )
+        } else null
+    }
+
+    override suspend fun listInstalledApps(query: String): List<InstalledAppInfo> {
+        return appController.listLaunchableApps(query)
+    }
+
+    override suspend fun openApp(nameOrPackage: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        return appController.launchApp(nameOrPackage)
+    }
+
+    override suspend fun performGlobalAction(action: GlobalActionType): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(
+                success = false,
+                requiresPermission = true,
+                message = "ZENITH Accessibility Service is not enabled. Enable it in Android Accessibility Settings first."
+            )
+        return service.executeGlobalAction(action)
+    }
+
+    override suspend fun readCurrentScreen(): Pair<AutomationActionResult, List<String>> {
+        requireMasterEnabled()?.let { return it to emptyList() }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(
+                success = false,
+                requiresPermission = true,
+                message = "ZENITH Accessibility Service is not enabled. Enable it in Android Accessibility Settings to read screen content."
+            ) to emptyList()
+        val lines = service.readVisibleScreenText()
+        return AutomationActionResult(true, message = "Read ${lines.size} visible text element(s) from the active window.") to lines
+    }
+
+    override suspend fun clickScreenElement(textQuery: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(
+                success = false,
+                requiresPermission = true,
+                message = "ZENITH Accessibility Service is not enabled. Enable it in Android Accessibility Settings to tap UI elements."
+            )
+        return service.clickElementByText(textQuery)
+    }
+
+    override suspend fun listActiveNotifications(): Pair<AutomationActionResult, List<ActiveNotificationItem>> {
+        requireMasterEnabled()?.let { return it to emptyList() }
+        val service = ZenithNotificationListenerService.instance
+            ?: return AutomationActionResult(
+                success = false,
+                requiresPermission = true,
+                message = "ZENITH Notification Access is not enabled. Enable it in Android Notification Access Settings."
+            ) to emptyList()
+        val items = service.getCurrentNotifications()
+        return AutomationActionResult(true, message = "Found ${items.size} active notification(s).") to items
+    }
+
+    override suspend fun dismissNotification(key: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithNotificationListenerService.instance
+            ?: return AutomationActionResult(
+                success = false,
+                requiresPermission = true,
+                message = "ZENITH Notification Access is not enabled."
+            )
+        val ok = service.dismissByKey(key)
+        return if (ok) {
+            AutomationActionResult(true, message = "Dismissed notification.")
+        } else {
+            AutomationActionResult(false, message = "Could not dismiss notification with key '$key'.")
+        }
+    }
+
+    override suspend fun setAlarm(hour: Int, minute: Int, label: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        return appController.setAlarm(hour, minute, label)
+    }
+
+    override suspend fun setTimer(seconds: Int, label: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        return appController.setTimer(seconds, label)
+    }
+
+    override suspend fun openDeviceSettings(section: String): AutomationActionResult {
+        return appController.openDeviceSettings(section)
+    }
+}

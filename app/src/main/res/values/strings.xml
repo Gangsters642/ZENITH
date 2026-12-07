@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">ZENITH</string>
+    <string name="accessibility_service_description">Allows ZENITH to perform user-approved Android actions such as navigation, reading active screen text, and tapping accessible buttons when requested.</string>
 </resources>

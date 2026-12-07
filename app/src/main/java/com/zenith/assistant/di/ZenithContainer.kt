@@ -2,6 +2,7 @@ package com.zenith.assistant.di
 
 import android.content.Context
 import com.zenith.assistant.ai.AIGatewayManager
+import com.zenith.assistant.automation.AutomationManager
 import com.zenith.assistant.brain.ZenithBrainCore
 import com.zenith.assistant.brain.tools.ZenithAppToolsRegistrar
 import com.zenith.assistant.brain.tools.ZenithToolRegistry
@@ -34,6 +35,7 @@ class ZenithContainer(appContext: Context) {
     val providerRepository = ProviderRepository(database.providerProfileDao(), apiKeyVault)
     val aiGatewayManager = AIGatewayManager(providerRepository)
 
+    val automationManager = AutomationManager(this.appContext, settingsRepository)
     val speechRecognitionManager = SpeechRecognitionManager(this.appContext)
     val textToSpeechManager = TextToSpeechManager(this.appContext)
 
@@ -68,6 +70,7 @@ class ZenithContainer(appContext: Context) {
             aiGatewayManager = aiGatewayManager,
             ttsManager = textToSpeechManager,
             releaseService = gitHubReleaseService,
+            automationGateway = automationManager,
             enableNavigationTool = true
         )
     }
