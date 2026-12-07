@@ -37,12 +37,13 @@ jobs:
           cache-read-only: false
 
       - name: Decode Signing Keystore from Secrets
-        if: ${{ secrets.ZENITH_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.ZENITH_KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenith-release.jks"
-          echo "ZENITH_KEYSTORE_PATH=$RUNNER_TEMP/zenith-release.jks" >> "$GITHUB_ENV"
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenith-release.jks"
+            echo "ZENITH_KEYSTORE_PATH=$RUNNER_TEMP/zenith-release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Run All Unit Tests
         run: gradle testDebugUnitTest --stacktrace

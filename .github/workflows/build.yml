@@ -27,12 +27,15 @@ jobs:
           cache-read-only: false
 
       - name: Decode Persistent Keystore (if configured in Secrets)
-        if: ${{ secrets.ZENITH_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.ZENITH_KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenith-release.jks"
-          echo "ZENITH_KEYSTORE_PATH=$RUNNER_TEMP/zenith-release.jks" >> "$GITHUB_ENV"
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenith-release.jks"
+            echo "ZENITH_KEYSTORE_PATH=$RUNNER_TEMP/zenith-release.jks" >> "$GITHUB_ENV"
+          else
+            echo "No release keystore secret configured; using default debug signing."
+          fi
 
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --stacktrace
