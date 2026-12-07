@@ -299,16 +299,48 @@ fun MemoryVaultScreen(
                     )
                 }
             } else {
+                val priorityMemories = state.filteredMemories.filter {
+                    it.importance >= 4 || it.category == MemoryCategory.OWNER_PROFILE
+                }
+                val otherMemories = state.filteredMemories.filterNot { it in priorityMemories }
+
                 LazyColumn(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp, top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(state.filteredMemories, key = { it.id }) { item ->
-                        MemoryCard(
-                            item = item,
-                            onEdit = { editingMemory = item },
-                            onDelete = { deletingMemory = item }
-                        )
+                    if (priorityMemories.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "CORE & PRIORITY MEMORIES (${priorityMemories.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(priorityMemories, key = { it.id }) { item ->
+                            MemoryCard(
+                                item = item,
+                                isCorePriority = true,
+                                onEdit = { editingMemory = item },
+                                onDelete = { deletingMemory = item }
+                            )
+                        }
+                    }
+                    if (otherMemories.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "ALL OTHER MEMORIES (${otherMemories.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        items(otherMemories, key = { it.id }) { item ->
+                            MemoryCard(
+                                item = item,
+                                isCorePriority = false,
+                                onEdit = { editingMemory = item },
+                                onDelete = { deletingMemory = item }
+                            )
+                        }
                     }
                 }
             }
@@ -319,6 +351,7 @@ fun MemoryVaultScreen(
 @Composable
 private fun MemoryCard(
     item: MemoryItem,
+    isCorePriority: Boolean = false,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -326,14 +359,18 @@ private fun MemoryCard(
         SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(item.updatedAt))
     }
 
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (isCorePriority) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        else MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${item.category.displayName.uppercase()} • P${item.importance}",
+                text = (if (isCorePriority) "★ CORE PRIORITY • " else "") + "${item.category.displayName.uppercase()} • P${item.importance}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )

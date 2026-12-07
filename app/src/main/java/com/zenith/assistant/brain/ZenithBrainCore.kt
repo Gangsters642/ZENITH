@@ -1,6 +1,12 @@
 package com.zenith.assistant.brain
 
 import com.zenith.assistant.ai.ZenithSystemPrompt
+import com.zenith.assistant.brain.tools.BrainToolCallParser
+import com.zenith.assistant.brain.tools.ParsedToolCall
+import com.zenith.assistant.brain.tools.ToolExecutionContext
+import com.zenith.assistant.brain.tools.ToolExecutionResult
+import com.zenith.assistant.brain.tools.ToolExecutionStatus
+import com.zenith.assistant.brain.tools.ZenithToolRegistry
 import com.zenith.assistant.domain.model.AppSettings
 import com.zenith.assistant.domain.model.MemoryItem
 import com.zenith.assistant.memory.MemoryExtractor
@@ -22,7 +28,8 @@ data class ProcessedBrainReply(
 class ZenithBrainCore(
     private val memoryManager: MemoryManager,
     private val memoryExtractor: MemoryExtractor = MemoryExtractor(),
-    private val ownerContextProvider: OwnerContextProvider = OwnerContextProvider(memoryManager)
+    private val ownerContextProvider: OwnerContextProvider = OwnerContextProvider(memoryManager),
+    val toolRegistry: ZenithToolRegistry = ZenithToolRegistry()
 ) {
     suspend fun prepareContext(
         userMessage: String,
@@ -40,11 +47,14 @@ class ZenithBrainCore(
             emptyList()
         }
 
+        val manifest = toolRegistry.buildCapabilityManifest().takeIf { toolRegistry.getAllTools().isNotEmpty() }
+
         val systemPrompt = ZenithSystemPrompt.build(
             memoryContext = retrieved,
             customOverride = settings.customSystemPrompt,
             ownerContext = ownerContext,
-            enableAiMemoryExtraction = memoryOn
+            enableAiMemoryExtraction = memoryOn,
+            toolManifest = manifest
         )
 
         return PreparedBrainContext(
@@ -54,13 +64,49 @@ class ZenithBrainCore(
         )
     }
 
+    fun extractToolCalls(rawModelText: String): List<ParsedToolCall> {
+        return BrainToolCallParser.parse(rawModelText).toolCalls
+    }
+
+    suspend fun executeToolCalls(
+        calls: List<ParsedToolCall>,
+        conversationId: String
+    ): List<ToolExecutionResult> {
+        val ctx = ToolExecutionContext(activeConversationId = conversationId)
+        return calls.map { call ->
+            toolRegistry.execute(call.toolName, call.args, ctx)
+        }
+    }
+
+    fun formatToolResultsForBrain(results: List<ToolExecutionResult>): String {
+        val lines = results.joinToString("\n") { it.toPromptJson() }
+        return """
+            [ZENITH_TOOL_RESULTS]
+            The real ZENITH application tools finished executing with these verified results:
+            $lines
+
+            Now respond naturally to the user based STRICTLY on these verified results.
+            - If status is COMPLETED, confirm accurately what was done.
+            - If status is FAILED, honestly report the failure and do NOT claim success.
+            - Do not emit another <zenith_tool_call> unless another tool step is genuinely required.
+        """.trimIndent()
+    }
+
+    fun buildFallbackVerifiedSummary(results: List<ToolExecutionResult>): String {
+        return results.joinToString("\n") { res ->
+            val prefix = if (res.status == ToolExecutionStatus.COMPLETED) "Completed" else "Failed"
+            "[$prefix: ${res.toolName}] ${res.summary}"
+        }
+    }
+
     suspend fun processModelReply(
         rawModelText: String,
         userMessage: String,
         conversationId: String,
         settings: AppSettings
     ): ProcessedBrainReply {
-        val parsed = BrainMemoryActionParser.parse(rawModelText)
+        val withoutToolTags = BrainToolCallParser.parse(rawModelText).visibleTextWithoutTags
+        val parsed = BrainMemoryActionParser.parse(withoutToolTags)
         if (!settings.memoryEnabled) {
             return ProcessedBrainReply(visibleText = parsed.visibleText)
         }

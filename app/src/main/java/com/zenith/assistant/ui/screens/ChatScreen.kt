@@ -1,6 +1,9 @@
 package com.zenith.assistant.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
@@ -78,6 +82,7 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val context = LocalContext.current
     var showHistorySheet by remember { mutableStateOf(false) }
+    var copyNotice by remember { mutableStateOf<String?>(null) }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -223,6 +228,29 @@ fun ChatScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
+            if (copyNotice != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = copyNotice.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { copyNotice = null }) { Text("OK") }
+                    }
+                }
+            }
+
             if (state.memoryNotice != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -287,6 +315,14 @@ fun ChatScreen(
                 items(state.messages, key = { it.id }) { message ->
                     ChatBubble(
                         message = message,
+                        onCopyClick = {
+                            val ok = runCatching {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("ZENITH Message", message.content))
+                                true
+                            }.getOrDefault(false)
+                            copyNotice = if (ok) "Copied message to clipboard." else "Failed to copy message."
+                        },
                         onSpeakClick = { viewModel.speakMessage(message.content) },
                         onSaveMemoryClick = { viewModel.saveMessageToMemory(message.content) }
                     )
@@ -417,6 +453,7 @@ fun ChatScreen(
 @Composable
 private fun ChatBubble(
     message: ChatMessage,
+    onCopyClick: () -> Unit,
     onSpeakClick: () -> Unit,
     onSaveMemoryClick: () -> Unit
 ) {
@@ -462,6 +499,15 @@ private fun ChatBubble(
                 ) {
                     Text(text = message.timestamp, style = MaterialTheme.typography.labelMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onCopyClick, modifier = Modifier.size(26.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copy Message",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
                         if (!message.isError) {
                             IconButton(onClick = onSaveMemoryClick, modifier = Modifier.size(26.dp)) {
                                 Icon(

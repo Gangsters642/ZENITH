@@ -1,5 +1,7 @@
 package com.zenith.assistant.memory
 
+import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import com.zenith.assistant.data.local.MemoryDao
 import com.zenith.assistant.data.local.MemoryEntity
 import com.zenith.assistant.domain.model.MemoryCategory
@@ -21,9 +23,23 @@ data class MemorySaveResult(
     val message: String
 )
 
+data class ClearAllMemoriesResult(
+    val success: Boolean,
+    val deletedCount: Int,
+    val remainingCount: Int,
+    val errorMessage: String? = null
+)
+
+data class DeleteMemoryResult(
+    val success: Boolean,
+    val deletedMemory: MemoryItem? = null,
+    val errorMessage: String? = null
+)
+
 class MemoryManager(
     private val memoryDao: MemoryDao,
-    private val extractor: MemoryExtractor = MemoryExtractor()
+    private val extractor: MemoryExtractor = MemoryExtractor(),
+    private val database: RoomDatabase? = null
 ) {
     fun observeAllMemories(): Flow<List<MemoryItem>> =
         memoryDao.observeAllMemories()
@@ -32,6 +48,12 @@ class MemoryManager(
 
     fun observeMemoryCount(): Flow<Int> =
         memoryDao.observeMemoryCount().catch { emit(0) }
+
+    suspend fun getAllMemories(): List<MemoryItem> =
+        memoryDao.getAllMemories().map { it.toDomain() }
+
+    suspend fun getMemoryById(id: String): MemoryItem? =
+        memoryDao.getMemoryById(id)?.toDomain()
 
     suspend fun saveMemory(
         content: String,
@@ -100,8 +122,62 @@ class MemoryManager(
         memoryDao.deleteMemoryById(id)
     }
 
+    suspend fun deleteMemoryVerified(id: String): DeleteMemoryResult {
+        return try {
+            val target = memoryDao.getMemoryById(id)?.toDomain()
+                ?: return DeleteMemoryResult(false, null, "Memory with ID '$id' was not found.")
+            runInTransactionIfAvailable {
+                memoryDao.deleteMemoryById(id)
+            }
+            val stillExists = memoryDao.getMemoryById(id) != null
+            if (stillExists) {
+                DeleteMemoryResult(false, target, "Database verification failed: memory still exists after delete.")
+            } else {
+                DeleteMemoryResult(true, target)
+            }
+        } catch (e: Exception) {
+            DeleteMemoryResult(false, null, "Failed to delete memory: ${e.localizedMessage ?: "Database error"}")
+        }
+    }
+
     suspend fun clearAllMemories() {
-        memoryDao.clearAllMemories()
+        clearAllMemoriesVerified()
+    }
+
+    /**
+     * Transaction-safe deletion of all persistent memories with direct post-delete database verification.
+     * Does NOT touch chat history, API keys, or app settings.
+     */
+    suspend fun clearAllMemoriesVerified(): ClearAllMemoriesResult {
+        return try {
+            val beforeCount = memoryDao.getAllMemories().size
+            runInTransactionIfAvailable {
+                memoryDao.clearAllMemories()
+            }
+            val remaining = memoryDao.getAllMemories().size
+            if (remaining == 0) {
+                ClearAllMemoriesResult(
+                    success = true,
+                    deletedCount = beforeCount,
+                    remainingCount = 0
+                )
+            } else {
+                ClearAllMemoriesResult(
+                    success = false,
+                    deletedCount = (beforeCount - remaining).coerceAtLeast(0),
+                    remainingCount = remaining,
+                    errorMessage = "Verification failed: $remaining memory record(s) still remain in the database."
+                )
+            }
+        } catch (e: Exception) {
+            val remaining = runCatching { memoryDao.getAllMemories().size }.getOrDefault(-1)
+            ClearAllMemoriesResult(
+                success = false,
+                deletedCount = 0,
+                remainingCount = remaining,
+                errorMessage = "Database error while clearing memories: ${e.localizedMessage ?: "Unknown error"}"
+            )
+        }
     }
 
     suspend fun searchMemories(query: String): List<MemoryItem> {
@@ -124,21 +200,19 @@ class MemoryManager(
 
     suspend fun forgetMatching(query: String): Int {
         val matches = searchMemories(query)
-        matches.forEach { memoryDao.deleteMemoryById(it.id) }
+        runInTransactionIfAvailable {
+            matches.forEach { memoryDao.deleteMemoryById(it.id) }
+        }
         return matches.size
     }
 
-    /**
-     * Retrieves a bounded, relevance-ranked set of memories for AI prompt injection.
-     * Never dumps the entire database into every request.
-     */
     suspend fun retrieveRelevantContext(userMessage: String, maxItems: Int = 6): List<MemoryItem> {
         val all = memoryDao.getAllMemories().map { it.toDomain() }
         if (all.isEmpty()) return emptyList()
 
         val queryTokens = tokenize(userMessage)
         val asksAboutMemory = userMessage.lowercase().let {
-            it.contains("remember") || it.contains("know about me") || it.contains("my profile")
+            it.contains("remember") || it.contains("know about me") || it.contains("my profile") || it.contains("memory")
         }
 
         val scored = all.map { item ->
@@ -146,7 +220,6 @@ class MemoryManager(
             val overlap = queryTokens.count { it in itemTokens }
 
             var score = 0
-            // Always prioritize core Owner Profile & high-importance Preferences slightly
             if (item.category == MemoryCategory.OWNER_PROFILE) score += 6
             if (item.category == MemoryCategory.PREFERENCE) score += 5
             score += overlap * 8
@@ -168,6 +241,11 @@ class MemoryManager(
             .map { it.first }
     }
 
+    private suspend fun <T> runInTransactionIfAvailable(block: suspend () -> T): T {
+        val db = database
+        return if (db != null) db.withTransaction { block() } else block()
+    }
+
     private fun findDuplicate(
         newContent: String,
         category: MemoryCategory,
@@ -180,7 +258,6 @@ class MemoryManager(
             val normalizedExisting = normalize(item.content)
             if (normalizedExisting == normalizedNew) return@firstOrNull true
 
-            // Replace preferred name in Owner Profile if both declare a preferred name
             if (category == MemoryCategory.OWNER_PROFILE &&
                 item.category == MemoryCategory.OWNER_PROFILE &&
                 normalizedNew.contains("preferred name") &&
@@ -189,7 +266,6 @@ class MemoryManager(
                 return@firstOrNull true
             }
 
-            // High lexical overlap within the same category
             if (item.category == category && newTokens.isNotEmpty()) {
                 val existingTokens = tokenize(item.content)
                 if (existingTokens.isNotEmpty()) {
