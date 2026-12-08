@@ -4,6 +4,7 @@ import com.zenith.assistant.BuildConfig
 import com.zenith.assistant.ai.AIGatewayManager
 import com.zenith.assistant.automation.AutomationActionResult
 import com.zenith.assistant.automation.AutomationGateway
+import com.zenith.assistant.automation.DeviceControlGateway
 import com.zenith.assistant.automation.GlobalActionType
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
@@ -39,6 +40,7 @@ object ZenithAppToolsRegistrar {
         ttsManager: TextToSpeechManager? = null,
         releaseService: GitHubReleaseService? = null,
         automationGateway: AutomationGateway? = null,
+        deviceControl: DeviceControlGateway? = null,
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
@@ -60,6 +62,9 @@ object ZenithAppToolsRegistrar {
         }
         if (automationGateway != null) {
             registerAutomationTools(registry, automationGateway)
+        }
+        if (deviceControl != null) {
+            registerDeviceControlTools(registry, deviceControl)
         }
         if (enableNavigationTool) {
             registerNavigationTools(registry)
@@ -1069,7 +1074,213 @@ object ZenithAppToolsRegistrar {
                 }
             )
         )
+
+        registry.register(
+            RegisteredTool(
+                name = "scroll_screen",
+                parametersSchemaJson = """{"type":"object","properties":{"direction":{"type":"string","enum":["DOWN","UP"]}},"required":["direction"]}""",
+                purpose = "Scroll the active Android screen DOWN or UP via Accessibility Service.",
+                inputSchema = """{"direction":"DOWN|UP"}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ -> mapResult("scroll_screen", automation.scrollScreen(args.optString("direction", "DOWN"))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "type_into_focused_field",
+                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
+                purpose = "Type text into the currently focused Android input field via Accessibility Service.",
+                inputSchema = """{"text":"string"}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ -> mapResult("type_into_focused_field", automation.typeIntoFocused(args.optString("text"))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "run_background_ui_task",
+                parametersSchemaJson = """{"type":"object","properties":{"targetType":{"type":"string","enum":["SETTINGS","APP"]},"targetName":{"type":"string","description":"Settings section (BATTERY, WIFI, BLUETOOTH, DISPLAY, SOUND) or app name"},"clickText":{"type":"string","description":"Visible toggle or button text to tap"},"delayMs":{"type":"integer","minimum":700,"maximum":4000},"returnToZenith":{"type":"boolean"}},"required":["targetType","targetName","clickText"]}""",
+                purpose = "Open a target Settings screen or app, wait for it to load, tap a toggle/button by text, and optionally return straight back to ZENITH chat automatically.",
+                inputSchema = """{"targetType":"SETTINGS|APP","targetName":"string","clickText":"string","delayMs":1200,"returnToZenith":true}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult(
+                        "run_background_ui_task",
+                        automation.runBackgroundUiTask(
+                            targetType = args.optString("targetType", "SETTINGS"),
+                            targetName = args.optString("targetName", "GENERAL"),
+                            clickText = args.optString("clickText", ""),
+                            delayMs = args.optLong("delayMs", 1300L),
+                            returnToZenith = args.optBoolean("returnToZenith", true)
+                        )
+                    )
+                }
+            )
+        )
     }
+
+    private fun registerDeviceControlTools(registry: ZenithToolRegistry, device: DeviceControlGateway) {
+        fun mapDev(toolName: String, res: AutomationActionResult, extra: JSONObject = JSONObject()): ToolExecutionResult {
+            val status = when {
+                res.success -> ToolExecutionStatus.COMPLETED
+                res.requiresPermission -> ToolExecutionStatus.REQUIRES_PERMISSION_OR_CONFIRMATION
+                else -> ToolExecutionStatus.FAILED
+            }
+            if (res.details.isNotBlank() && !extra.has("details")) extra.put("details", res.details)
+            return ToolExecutionResult(toolName, status, res.message, extra.toString())
+        }
+
+        registry.register(
+            RegisteredTool(
+                name = "get_device_status",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Silently read live battery %, charging state, Battery Saver status, media volume, free/total storage, RAM, and device model without leaving chat.",
+                inputSchema = "{}",
+                handler = { _, _ ->
+                    val status = device.getDeviceStatusJson()
+                    ToolExecutionResult("get_device_status", ToolExecutionStatus.COMPLETED, "Read live device status.", status.toString())
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_volume",
+                parametersSchemaJson = """{"type":"object","properties":{"stream":{"type":"string","enum":["MEDIA","RING","ALARM","NOTIFICATION","CALL"]},"percent":{"type":"integer","minimum":0,"maximum":100}},"required":["percent"]}""",
+                purpose = "Silently set device volume (0-100%) in the background without leaving ZENITH.",
+                inputSchema = """{"stream":"MEDIA|RING|ALARM|NOTIFICATION|CALL","percent":0..100}""",
+                handler = { args, _ -> mapDev("set_volume", device.setVolume(args.optString("stream", "MEDIA"), args.optInt("percent", 50))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_flashlight",
+                parametersSchemaJson = """{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}""",
+                purpose = "Silently turn the phone camera flashlight ON or OFF in the background without leaving ZENITH.",
+                inputSchema = """{"enabled":true|false}""",
+                handler = { args, _ -> mapDev("set_flashlight", device.setFlashlight(args.optBoolean("enabled", true))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_brightness",
+                parametersSchemaJson = """{"type":"object","properties":{"percent":{"type":"integer","minimum":5,"maximum":100}},"required":["percent"]}""",
+                purpose = "Silently set screen brightness (5-100%) in the background without leaving ZENITH.",
+                inputSchema = """{"percent":5..100}""",
+                permissionRequirement = "Modify System Settings",
+                handler = { args, _ -> mapDev("set_brightness", device.setBrightness(args.optInt("percent", 50))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_dnd_mode",
+                parametersSchemaJson = """{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}""",
+                purpose = "Silently turn Do Not Disturb (DND) ON or OFF in the background without leaving ZENITH.",
+                inputSchema = """{"enabled":true|false}""",
+                permissionRequirement = "Do Not Disturb Access",
+                handler = { args, _ -> mapDev("set_dnd_mode", device.setDoNotDisturb(args.optBoolean("enabled", true))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_battery_saver",
+                parametersSchemaJson = """{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}""",
+                purpose = "Attempt direct background Battery Saver toggle (works silently if WRITE_SECURE_SETTINGS is granted; otherwise use run_background_ui_task with Accessibility).",
+                inputSchema = """{"enabled":true|false}""",
+                handler = { args, _ -> mapDev("set_battery_saver", device.setBatterySaverDirect(args.optBoolean("enabled", true))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "get_clipboard",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Read the current text stored in the Android clipboard.",
+                inputSchema = "{}",
+                handler = { _, _ -> mapDev("get_clipboard", device.getClipboardText()) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "set_clipboard",
+                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
+                purpose = "Copy text directly to the Android clipboard in the background.",
+                inputSchema = """{"text":"string"}""",
+                handler = { args, _ -> mapDev("set_clipboard", device.setClipboardText(args.optString("text"))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "list_storage_files",
+                parametersSchemaJson = """{"type":"object","properties":{"relativePath":{"type":"string","description":"Folder under /storage/emulated/0 e.g. Download, DCIM, Documents"},"query":{"type":"string"}}}""",
+                purpose = "List or search files and folders in phone internal storage in the background.",
+                inputSchema = """{"relativePath":"optional e.g. Download","query":"optional"}""",
+                permissionRequirement = "All Files Storage",
+                handler = { args, _ ->
+                    val (res, arr) = device.listFiles(args.optString("relativePath", ""), args.optString("query", ""))
+                    mapDev("list_storage_files", res, JSONObject().put("files", arr))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "read_storage_file",
+                parametersSchemaJson = """{"type":"object","properties":{"relativePath":{"type":"string"}},"required":["relativePath"]}""",
+                purpose = "Read a small text file from phone internal storage in the background.",
+                inputSchema = """{"relativePath":"e.g. Documents/notes.txt"}""",
+                permissionRequirement = "All Files Storage",
+                handler = { args, _ -> mapDev("read_storage_file", device.readTextFile(args.optString("relativePath"))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "write_storage_file",
+                parametersSchemaJson = """{"type":"object","properties":{"relativePath":{"type":"string"},"content":{"type":"string"}},"required":["relativePath","content"]}""",
+                purpose = "Create or overwrite a text file in phone internal storage in the background.",
+                inputSchema = """{"relativePath":"e.g. Documents/note.txt","content":"string"}""",
+                permissionRequirement = "All Files Storage",
+                handler = { args, _ -> mapDev("write_storage_file", device.writeTextFile(args.optString("relativePath"), args.optString("content"))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "list_gallery_media",
+                parametersSchemaJson = """{"type":"object","properties":{"type":{"type":"string","enum":["PHOTOS","VIDEOS"]},"limit":{"type":"integer","minimum":1,"maximum":30}}}""",
+                purpose = "List recent photos or videos from the phone Gallery in the background.",
+                inputSchema = """{"type":"PHOTOS|VIDEOS","limit":15}""",
+                permissionRequirement = "Gallery / Media Access",
+                handler = { args, _ ->
+                    val (res, arr) = device.listGalleryMedia(args.optString("type", "PHOTOS"), args.optInt("limit", 15))
+                    mapDev("list_gallery_media", res, JSONObject().put("media", arr))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "search_contacts",
+                parametersSchemaJson = """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""",
+                purpose = "Search phone contacts by name in the background.",
+                inputSchema = """{"query":"string"}""",
+                permissionRequirement = "Contacts Permission",
+                handler = { args, _ ->
+                    val (res, arr) = device.searchContacts(args.optString("query"))
+                    mapDev("search_contacts", res, JSONObject().put("contacts", arr))
+                }
+            )
+        )
+    }
+
 
     private fun registerNavigationTools(registry: ZenithToolRegistry) {
         registry.register(

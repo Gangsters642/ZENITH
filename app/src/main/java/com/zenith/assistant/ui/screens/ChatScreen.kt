@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zenith.assistant.domain.model.ChatMessage
+import com.zenith.assistant.ui.components.MarkdownText
 import com.zenith.assistant.domain.model.MessageSender
 import com.zenith.assistant.viewmodel.ChatViewModel
 
@@ -486,10 +487,9 @@ private fun ChatBubble(
                 .border(1.dp, borderColor, RoundedCornerShape(18.dp))
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (message.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                MarkdownText(
+                    markdown = message.content,
+                    textColor = if (message.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(

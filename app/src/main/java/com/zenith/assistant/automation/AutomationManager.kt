@@ -3,6 +3,7 @@ package com.zenith.assistant.automation
 import android.content.Context
 import android.os.Build
 import com.zenith.assistant.data.SettingsRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 interface AutomationGateway {
@@ -17,6 +18,9 @@ interface AutomationGateway {
     suspend fun setAlarm(hour: Int, minute: Int, label: String): AutomationActionResult
     suspend fun setTimer(seconds: Int, label: String): AutomationActionResult
     suspend fun openDeviceSettings(section: String): AutomationActionResult
+    suspend fun scrollScreen(direction: String): AutomationActionResult
+    suspend fun typeIntoFocused(text: String): AutomationActionResult
+    suspend fun runBackgroundUiTask(targetType: String, targetName: String, clickText: String, delayMs: Long, returnToZenith: Boolean): AutomationActionResult
 }
 
 class AutomationManager(
@@ -132,5 +136,52 @@ class AutomationManager(
 
     override suspend fun openDeviceSettings(section: String): AutomationActionResult {
         return appController.openDeviceSettings(section)
+    }
+
+    override suspend fun scrollScreen(direction: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.scrollScreen(!direction.equals("UP", ignoreCase = true))
+    }
+
+    override suspend fun typeIntoFocused(text: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.typeTextIntoFocused(text)
+    }
+
+    override suspend fun runBackgroundUiTask(
+        targetType: String,
+        targetName: String,
+        clickText: String,
+        delayMs: Long,
+        returnToZenith: Boolean
+    ): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is required for multi-step UI tasks.")
+
+        val openRes = if (targetType.equals("SETTINGS", ignoreCase = true)) {
+            appController.openDeviceSettings(targetName)
+        } else {
+            appController.launchApp(targetName)
+        }
+        if (!openRes.success) return openRes
+
+        delay(delayMs.coerceIn(700L, 4000L))
+        var clickRes = service.clickElementByText(clickText)
+        if (!clickRes.success) {
+            service.scrollScreen(forward = true)
+            delay(600L)
+            clickRes = service.clickElementByText(clickText)
+        }
+
+        if (returnToZenith) {
+            delay(450L)
+            appController.launchApp(appContext.packageName)
+        }
+        return clickRes
     }
 }

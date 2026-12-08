@@ -89,6 +89,15 @@ class Phase4AutomationTest {
 
         override suspend fun openDeviceSettings(section: String) =
             AutomationActionResult(true, message = "Opened $section settings.")
+        override suspend fun scrollScreen(direction: String) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Scrolled $direction.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun typeIntoFocused(text: String) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Typed text.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun runBackgroundUiTask(targetType: String, targetName: String, clickText: String, delayMs: Long, returnToZenith: Boolean) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Clicked $clickText and returned.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
     }
 
     @Test

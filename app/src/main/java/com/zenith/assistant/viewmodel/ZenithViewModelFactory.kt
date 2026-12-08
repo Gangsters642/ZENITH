@@ -52,7 +52,7 @@ class ZenithViewModelFactory(
                     container.apkInstaller
                 ) as T
             modelClass.isAssignableFrom(AutomationViewModel::class.java) ->
-                AutomationViewModel(container.automationManager, container.settingsRepository) as T
+                AutomationViewModel(container.automationManager, container.deviceControlManager, container.settingsRepository) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

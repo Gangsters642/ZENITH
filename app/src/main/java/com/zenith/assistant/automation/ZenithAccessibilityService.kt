@@ -2,6 +2,7 @@ package com.zenith.assistant.automation
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Build
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -84,6 +85,41 @@ class ZenithAccessibilityService : AccessibilityService() {
                 message = "Found element \"$cleaned\" but Android reported it is not clickable."
             )
         }
+    }
+
+
+    fun scrollScreen(forward: Boolean = true): AutomationActionResult {
+        val root = rootInActiveWindow
+            ?: return AutomationActionResult(false, message = "No active window to scroll.")
+        val scrollable = findFirstScrollable(root)
+            ?: return AutomationActionResult(false, message = "No scrollable view found on current screen.")
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        val ok = scrollable.performAction(action)
+        return if (ok) AutomationActionResult(true, message = "Scrolled ${if (forward) "down" else "up"}.")
+        else AutomationActionResult(false, message = "Android could not scroll the current view.")
+    }
+
+    fun typeTextIntoFocused(text: String): AutomationActionResult {
+        val root = rootInActiveWindow
+            ?: return AutomationActionResult(false, message = "No active window to type into.")
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return AutomationActionResult(false, message = "No focused text input field found on screen.")
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return if (ok) AutomationActionResult(true, message = "Entered text into focused field.")
+        else AutomationActionResult(false, message = "Could not set text on focused field.")
+    }
+
+    private fun findFirstScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isScrollable) return node
+        for (i in 0 until node.childCount) {
+            val found = findFirstScrollable(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun collectText(node: AccessibilityNodeInfo?, out: MutableList<String>, limit: Int) {
