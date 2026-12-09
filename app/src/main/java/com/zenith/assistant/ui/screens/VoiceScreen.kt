@@ -1,4 +1,9 @@
 package com.zenith.assistant.ui.screens
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import com.zenith.assistant.ui.navigation.ZenithNavigationBus
+import com.zenith.assistant.voice.ZenithWakeWordService
+import kotlinx.coroutines.delay
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -52,6 +57,24 @@ fun VoiceScreen(
     viewModel: VoiceViewModel,
     onNavigateBack: () -> Unit
 ) {
+    val wakeContext = LocalContext.current
+    val wakeTriggered by ZenithNavigationBus.pendingWakeWordActivation.collectAsStateWithLifecycle()
+
+    DisposableEffect(Unit) {
+        ZenithWakeWordService.pauseForActiveMic(wakeContext)
+        onDispose {
+            ZenithWakeWordService.resumeAfterActiveMic(wakeContext)
+        }
+    }
+
+    LaunchedEffect(wakeTriggered) {
+        if (wakeTriggered && ZenithNavigationBus.consumeWakeWordSession()) {
+            ZenithWakeWordService.pauseForActiveMic(wakeContext)
+            delay(950L)
+            viewModel.startListening()
+        }
+    }
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 

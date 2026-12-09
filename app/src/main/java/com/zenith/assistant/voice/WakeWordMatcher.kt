@@ -3,16 +3,27 @@ package com.zenith.assistant.voice
 object WakeWordMatcher {
     private val wakeTokens = listOf(
         "hey zenith",
+        "hi zenith",
+        "hai zenith",
         "ok zenith",
         "okay zenith",
+        "hello zenith",
         "zenith",
         "zineth",
-        "zenit"
+        "zenit",
+        "zenet",
+        "زینیت",
+        "زینت",
+        "ہائے زینیت",
+        "ہائے زینت"
     )
 
     fun matches(transcript: String): Boolean {
-        val cleaned = transcript.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-        if (cleaned.isEmpty()) return false
-        return wakeTokens.any { token -> cleaned == token || cleaned.contains(token) }
+        val raw = transcript.lowercase().trim()
+        if (raw.isEmpty()) return false
+        val asciiCleaned = raw.replace(Regex("[^a-z0-9\\u0600-\\u06FF ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return wakeTokens.any { token -> asciiCleaned == token || asciiCleaned.contains(token) }
     }
 }

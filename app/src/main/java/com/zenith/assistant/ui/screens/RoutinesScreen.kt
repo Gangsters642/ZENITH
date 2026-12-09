@@ -1,7 +1,16 @@
 package com.zenith.assistant.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +71,16 @@ fun RoutinesScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val primary = MaterialTheme.colorScheme.primary
     var showAddDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, ev ->
+            if (ev == Lifecycle.Event.ON_RESUME) canDrawOverlays = Settings.canDrawOverlays(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     val wakePermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -159,6 +178,45 @@ fun RoutinesScreen(
                             }
                         }
                     )
+                }
+            }
+
+
+            // Background Wake Permission (Display Over Other Apps)
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Background Wake (Display Over Apps)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (canDrawOverlays) "GRANTED • ZENITH can auto-open when closed on 'Hey Zenith'."
+                            else "REQUIRED • Android 10–15 needs this permission to open ZENITH from background.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (canDrawOverlays) Phase5Green else MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Switch(
+                        checked = canDrawOverlays,
+                        onCheckedChange = {
+                            val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(i)
+                        }
+                    )
+                }
+                if (!canDrawOverlays) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(i)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Allow Display Over Other Apps") }
                 }
             }
 
