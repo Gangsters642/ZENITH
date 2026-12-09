@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -92,9 +93,20 @@ class Phase4AutomationTest {
         override suspend fun scrollScreen(direction: String) =
             if (accessibilityOn) AutomationActionResult(true, message = "Scrolled $direction.")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
-        override suspend fun typeIntoFocused(text: String) =
+        override suspend fun typeIntoFocused(text: String, submit: Boolean) =
             if (accessibilityOn) AutomationActionResult(true, message = "Typed text.")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun inspectScreen() =
+            if (accessibilityOn) AutomationActionResult(true, message = "Inspected.") to JSONArray()
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.") to JSONArray()
+        override suspend fun swipeScreen(direction: String) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Swiped $direction.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun tapCoordinates(x: Int, y: Int) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Tapped ($x,$y).")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun waitSeconds(seconds: Double) =
+            AutomationActionResult(true, message = "Waited.")
         override suspend fun runBackgroundUiTask(targetType: String, targetName: String, clickText: String, delayMs: Long, returnToZenith: Boolean) =
             if (accessibilityOn) AutomationActionResult(true, message = "Clicked $clickText and returned.")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")

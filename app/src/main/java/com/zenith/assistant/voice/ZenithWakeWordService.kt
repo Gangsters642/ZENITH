@@ -96,7 +96,7 @@ class ZenithWakeWordService : Service() {
         activeInstance = this
 
         createChannel()
-        val notification = buildNotification("Standby • Say \"Hey Zenith\"")
+        val notification = buildNotification("Standby • Say \"Hey\" or \"Buddy\"")
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -125,7 +125,7 @@ class ZenithWakeWordService : Service() {
         state = if (forCommand) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
         updateNotification(
             if (forCommand) "Active • Listening for your command..."
-            else "Standby • Say \"Hey Zenith\""
+            else "Standby • Say \"Hey\" or \"Buddy\""
         )
 
         try {
@@ -143,7 +143,7 @@ class ZenithWakeWordService : Service() {
                     if (isStopping || isPausedForActiveMic) return
                     if (forCommand) {
                         consecutiveCommandTimeouts++
-                        if (consecutiveCommandTimeouts >= 2) {
+                        if (consecutiveCommandTimeouts >= 3) {
                             // User is silent -> return quietly to standby wake-word mode
                             consecutiveCommandTimeouts = 0
                             state = AgentState.WAKE_WORD
@@ -162,10 +162,16 @@ class ZenithWakeWordService : Service() {
                     val best = matches.firstOrNull()?.trim().orEmpty()
 
                     if (!forCommand) {
-                        if (matches.any { WakeWordMatcher.matches(it) }) {
-                            handleWakeWordTriggered()
+                        val hit = matches.firstOrNull { WakeWordMatcher.matches(it) }
+                        if (hit != null) {
+                            val trailing = WakeWordMatcher.extractTrailingCommand(hit)
+                            if (trailing.isNotEmpty()) {
+                                handleSpokenCommand(trailing)
+                            } else {
+                                handleWakeWordTriggered()
+                            }
                         } else {
-                            scheduleRestart(450L)
+                            scheduleRestart(400L)
                         }
                     } else {
                         if (best.isEmpty()) {
@@ -215,7 +221,7 @@ class ZenithWakeWordService : Service() {
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
             app.container.voiceOutputManager.speak(
-                rawText = "Yes sir, hukum karein.",
+                rawText = "Yes sir.",
                 settings = settings,
                 onDone = {
                     if (!isStopping && !isPausedForActiveMic) {
@@ -254,7 +260,7 @@ class ZenithWakeWordService : Service() {
         val app = applicationContext as? ZenithApplication ?: return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[HANDS-FREE VOICE MODE: Execute required tools immediately. Reply in 1 very short natural spoken sentence (max 15 words), no markdown symbols, no long lists.] $commandText"
+            val voicePrompt = "[HANDS-FREE AGENT MODE: You have universal Android GUI tools (open_android_app, inspect_screen, swipe_screen, click_screen_element, tap_coordinates, type_into_focused_field, wait_seconds, perform_global_action). Use them in multi-step chains on ANY app (WhatsApp, YouTube, etc.) — call inspect_screen first if unsure what is on screen. NEVER say you cannot scroll or tap without trying swipe_screen or inspect_screen+tap_coordinates. After executing, reply in 1 very short natural spoken sentence (max 12 words), no markdown.] $commandText"
 
             val outcome = app.container.chatRepository.sendMessage(
                 text = voicePrompt,

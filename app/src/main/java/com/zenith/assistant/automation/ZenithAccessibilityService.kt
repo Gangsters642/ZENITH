@@ -1,10 +1,15 @@
 package com.zenith.assistant.automation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
 
 class ZenithAccessibilityService : AccessibilityService() {
 
@@ -13,9 +18,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Event-driven updates can be extended in future routines without polling.
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {}
 
@@ -35,81 +38,214 @@ class ZenithAccessibilityService : AccessibilityService() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     GLOBAL_ACTION_LOCK_SCREEN
                 } else {
-                    return AutomationActionResult(
-                        success = false,
-                        message = "Lock Screen action requires Android 9 (API 28) or higher."
-                    )
+                    return AutomationActionResult(false, message = "Lock Screen requires Android 9+.")
                 }
             }
         }
         val ok = performGlobalAction(code)
-        return if (ok) {
-            AutomationActionResult(success = true, message = "Executed global action: ${action.label}.")
-        } else {
-            AutomationActionResult(success = false, message = "Android rejected global action: ${action.label}.")
-        }
+        return if (ok) AutomationActionResult(true, message = "Executed global action: ${action.label}.")
+        else AutomationActionResult(false, message = "Android rejected global action: ${action.label}.")
     }
 
-    fun readVisibleScreenText(maxElements: Int = 40): List<String> {
+    fun readVisibleScreenText(maxElements: Int = 50): List<String> {
         val root = rootInActiveWindow ?: return emptyList()
         val lines = mutableListOf<String>()
         collectText(root, lines, maxElements)
         return lines.distinct()
     }
 
+    fun inspectActiveScreen(maxElements: Int = 55): Pair<AutomationActionResult, JSONArray> {
+        val root = rootInActiveWindow
+            ?: return AutomationActionResult(false, message = "No active window available to inspect.") to JSONArray()
+
+        val arr = JSONArray()
+        val rect = Rect()
+        collectInteractiveNodes(root, arr, rect, maxElements)
+        val pkg = root.packageName?.toString().orEmpty()
+        return AutomationActionResult(
+            true,
+            message = "Inspected active app ($pkg): found ${arr.length()} UI elements with coordinates."
+        ) to arr
+    }
+
+    fun performSwipe(direction: String): AutomationActionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return AutomationActionResult(false, message = "Gesture swipe requires Android 7+.")
+        }
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+
+        val (startX, startY, endX, endY) = when (direction.trim().uppercase()) {
+            // Scroll DOWN (see lower chats/videos) = finger moves bottom -> top
+            "DOWN", "SCROLL_DOWN" -> arrayOf(w * 0.5f, h * 0.76f, w * 0.5f, h * 0.24f)
+            // Scroll UP (see upper chats/videos) = finger moves top -> bottom
+            "UP", "SCROLL_UP" -> arrayOf(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.78f)
+            // Swipe LEFT (next tab/story) = finger moves right -> left
+            "LEFT" -> arrayOf(w * 0.85f, h * 0.5f, w * 0.15f, h * 0.5f)
+            // Swipe RIGHT (previous tab) = finger moves left -> right
+            "RIGHT" -> arrayOf(w * 0.15f, h * 0.5f, w * 0.85f, h * 0.5f)
+            else -> arrayOf(w * 0.5f, h * 0.76f, w * 0.5f, h * 0.24f)
+        }
+
+        val path = Path().apply {
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 340L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val dispatched = dispatchGesture(gesture, null, null)
+        return if (dispatched) {
+            AutomationActionResult(true, message = "Swiped screen $direction.")
+        } else {
+            AutomationActionResult(
+                false,
+                requiresPermission = true,
+                message = "Gesture swipe failed. Toggle ZENITH Accessibility Service OFF and ON once so Android refreshes gesture permission."
+            )
+        }
+    }
+
+    fun performTapCoordinates(x: Float, y: Float): AutomationActionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return AutomationActionResult(false, message = "Coordinate tap requires Android 7+.")
+        }
+        val dm = resources.displayMetrics
+        val safeX = x.coerceIn(1f, (dm.widthPixels - 1).toFloat())
+        val safeY = y.coerceIn(1f, (dm.heightPixels - 1).toFloat())
+
+        val path = Path().apply { moveTo(safeX, safeY) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = dispatchGesture(gesture, null, null)
+        return if (ok) {
+            AutomationActionResult(true, message = "Tapped screen at (${safeX.toInt()}, ${safeY.toInt()}).")
+        } else {
+            AutomationActionResult(
+                false,
+                requiresPermission = true,
+                message = "Coordinate tap failed. Re-enable ZENITH Accessibility Service in Android settings."
+            )
+        }
+    }
+
     fun clickElementByText(query: String): AutomationActionResult {
         val root = rootInActiveWindow
-            ?: return AutomationActionResult(success = false, message = "No active window available to inspect.")
+            ?: return AutomationActionResult(false, message = "No active window available to inspect.")
         val cleaned = query.trim()
         if (cleaned.isEmpty()) {
-            return AutomationActionResult(success = false, message = "Target element text cannot be empty.")
+            return AutomationActionResult(false, message = "Target element text cannot be empty.")
         }
 
         val targetNode = findNodeByTextOrDesc(root, cleaned)
-            ?: return AutomationActionResult(
-                success = false,
-                message = "Could not find any visible UI element matching \"$cleaned\"."
-            )
+            ?: return AutomationActionResult(false, message = "No visible element matching \"$cleaned\" found on screen.")
 
+        // 1. Try standard Accessibility click on node or clickable parent
         var clickable: AccessibilityNodeInfo? = targetNode
         while (clickable != null && !clickable.isClickable) {
             clickable = clickable.parent
         }
-
-        val clicked = clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-        return if (clicked) {
-            AutomationActionResult(success = true, message = "Clicked accessible UI element matching \"$cleaned\".")
-        } else {
-            AutomationActionResult(
-                success = false,
-                message = "Found element \"$cleaned\" but Android reported it is not clickable."
-            )
+        if (clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
+            return AutomationActionResult(true, message = "Clicked \"$cleaned\".")
         }
-    }
 
+        // 2. Universal fallback: real touch gesture tap on the element's exact screen coordinates
+        val rect = Rect()
+        targetNode.getBoundsInScreen(rect)
+        if (!rect.isEmpty) {
+            val tapRes = performTapCoordinates(rect.exactCenterX(), rect.exactCenterY())
+            if (tapRes.success) {
+                return AutomationActionResult(true, message = "Tapped \"$cleaned\" at (${rect.centerX()}, ${rect.centerY()}).")
+            }
+        }
+        return AutomationActionResult(false, message = "Found \"$cleaned\" but could not tap it.")
+    }
 
     fun scrollScreen(forward: Boolean = true): AutomationActionResult {
-        val root = rootInActiveWindow
-            ?: return AutomationActionResult(false, message = "No active window to scroll.")
-        val scrollable = findFirstScrollable(root)
-            ?: return AutomationActionResult(false, message = "No scrollable view found on current screen.")
+        // Real finger swipe works on WhatsApp, YouTube, Instagram, and all RecyclerViews
+        val swipeRes = performSwipe(if (forward) "DOWN" else "UP")
+        if (swipeRes.success) return swipeRes
+
+        val root = rootInActiveWindow ?: return swipeRes
+        val scrollable = findFirstScrollable(root) ?: return swipeRes
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val ok = scrollable.performAction(action)
-        return if (ok) AutomationActionResult(true, message = "Scrolled ${if (forward) "down" else "up"}.")
-        else AutomationActionResult(false, message = "Android could not scroll the current view.")
+        return if (scrollable.performAction(action)) {
+            AutomationActionResult(true, message = "Scrolled ${if (forward) "down" else "up"}.")
+        } else swipeRes
     }
 
-    fun typeTextIntoFocused(text: String): AutomationActionResult {
+    fun typeTextSmart(text: String, submit: Boolean = false): AutomationActionResult {
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window to type into.")
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?: return AutomationActionResult(false, message = "No focused text input field found on screen.")
+
+        val targetInput = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findFirstEditableNode(root)
+            ?: return AutomationActionResult(
+                false,
+                message = "No text input box found on current screen. Open a chat or tap Search first."
+            )
+
+        targetInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        targetInput.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        return if (ok) AutomationActionResult(true, message = "Entered text into focused field.")
-        else AutomationActionResult(false, message = "Could not set text on focused field.")
+        val typed = targetInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!typed) {
+            return AutomationActionResult(false, message = "Found input box but Android rejected text entry.")
+        }
+
+        if (submit) {
+            val sendBtn = findNodeByTextOrDesc(root, "Send")
+                ?: findNodeByTextOrDesc(root, "Search")
+            if (sendBtn != null) {
+                clickElementByText(sendBtn.contentDescription?.toString() ?: sendBtn.text?.toString() ?: "Send")
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                targetInput.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }
+        }
+        return AutomationActionResult(true, message = if (submit) "Typed and submitted text." else "Entered text into input box.")
+    }
+
+    private fun collectInteractiveNodes(
+        node: AccessibilityNodeInfo?,
+        out: JSONArray,
+        rect: Rect,
+        limit: Int
+    ) {
+        if (node == null || out.length() >= limit) return
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val isUseful = text.isNotEmpty() || desc.isNotEmpty() || node.isEditable
+
+        if (isUseful && node.isVisibleToUser) {
+            node.getBoundsInScreen(rect)
+            if (!rect.isEmpty) {
+                out.put(JSONObject().apply {
+                    if (text.isNotEmpty()) put("text", text.take(100))
+                    if (desc.isNotEmpty() && desc != text) put("desc", desc.take(100))
+                    put("clickable", node.isClickable)
+                    put("editable", node.isEditable)
+                    put("x", rect.centerX())
+                    put("y", rect.centerY())
+                })
+            }
+        }
+        for (i in 0 until node.childCount) {
+            if (out.length() >= limit) break
+            collectInteractiveNodes(node.getChild(i), out, rect, limit)
+        }
+    }
+
+    private fun findFirstEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isEditable && node.isVisibleToUser) return node
+        for (i in 0 until node.childCount) {
+            val found = findFirstEditableNode(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun findFirstScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -127,9 +263,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         val label = text.ifEmpty { desc }
-        if (label.isNotEmpty()) {
-            out.add(label.take(120))
-        }
+        if (label.isNotEmpty()) out.add(label.take(120))
         for (i in 0 until node.childCount) {
             if (out.size >= limit) break
             collectText(node.getChild(i), out, limit)

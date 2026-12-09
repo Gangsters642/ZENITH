@@ -5,6 +5,7 @@ import android.os.Build
 import com.zenith.assistant.data.SettingsRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import org.json.JSONArray
 
 interface AutomationGateway {
     suspend fun getPermissionStatus(): AutomationPermissionStatus
@@ -19,7 +20,11 @@ interface AutomationGateway {
     suspend fun setTimer(seconds: Int, label: String): AutomationActionResult
     suspend fun openDeviceSettings(section: String): AutomationActionResult
     suspend fun scrollScreen(direction: String): AutomationActionResult
-    suspend fun typeIntoFocused(text: String): AutomationActionResult
+    suspend fun typeIntoFocused(text: String, submit: Boolean = false): AutomationActionResult
+    suspend fun inspectScreen(): Pair<AutomationActionResult, JSONArray>
+    suspend fun swipeScreen(direction: String): AutomationActionResult
+    suspend fun tapCoordinates(x: Int, y: Int): AutomationActionResult
+    suspend fun waitSeconds(seconds: Double): AutomationActionResult
     suspend fun runBackgroundUiTask(targetType: String, targetName: String, clickText: String, delayMs: Long, returnToZenith: Boolean): AutomationActionResult
 }
 
@@ -145,11 +150,38 @@ class AutomationManager(
         return service.scrollScreen(!direction.equals("UP", ignoreCase = true))
     }
 
-    override suspend fun typeIntoFocused(text: String): AutomationActionResult {
+    override suspend fun typeIntoFocused(text: String, submit: Boolean): AutomationActionResult {
         requireMasterEnabled()?.let { return it }
         val service = ZenithAccessibilityService.instance
             ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
-        return service.typeTextIntoFocused(text)
+        return service.typeTextSmart(text, submit)
+    }
+
+    override suspend fun inspectScreen(): Pair<AutomationActionResult, JSONArray> {
+        requireMasterEnabled()?.let { return it to JSONArray() }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.") to JSONArray()
+        return service.inspectActiveScreen()
+    }
+
+    override suspend fun swipeScreen(direction: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.performSwipe(direction)
+    }
+
+    override suspend fun tapCoordinates(x: Int, y: Int): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.performTapCoordinates(x.toFloat(), y.toFloat())
+    }
+
+    override suspend fun waitSeconds(seconds: Double): AutomationActionResult {
+        val ms = (seconds.coerceIn(0.3, 5.0) * 1000.0).toLong()
+        delay(ms)
+        return AutomationActionResult(true, message = "Waited ${seconds}s for UI to settle.")
     }
 
     override suspend fun runBackgroundUiTask(

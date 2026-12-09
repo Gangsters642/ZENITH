@@ -1096,11 +1096,57 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "type_into_focused_field",
-                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
-                purpose = "Type text into the currently focused Android input field via Accessibility Service.",
-                inputSchema = """{"text":"string"}""",
+                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"},"submit":{"type":"boolean","description":"Set true to automatically tap Send or Search after typing"}},"required":["text"]}""",
+                purpose = "Find the active or visible text input box on any app (WhatsApp, YouTube, Chrome, etc.), type text into it, and optionally tap Send/Search.",
+                inputSchema = """{"text":"string","submit":false}""",
                 permissionRequirement = "Android Accessibility Service",
-                handler = { args, _ -> mapResult("type_into_focused_field", automation.typeIntoFocused(args.optString("text"))) }
+                handler = { args, _ -> mapResult("type_into_focused_field", automation.typeIntoFocused(args.optString("text"), args.optBoolean("submit", false))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "inspect_screen",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Inspect the live UI of ANY currently open app: returns visible buttons, chats, videos, input boxes, and their exact (x, y) screen coordinates so you can tap or type accurately.",
+                inputSchema = "{}",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { _, _ ->
+                    val (res, arr) = automation.inspectScreen()
+                    mapResult("inspect_screen", res, JSONObject().put("elements", arr))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "swipe_screen",
+                parametersSchemaJson = """{"type":"object","properties":{"direction":{"type":"string","enum":["DOWN","UP","LEFT","RIGHT"]}},"required":["direction"]}""",
+                purpose = "Perform a real finger swipe gesture on ANY app (WhatsApp chats, YouTube feeds, Reels, Settings). Use DOWN to scroll down and see lower items, UP to scroll up.",
+                inputSchema = """{"direction":"DOWN|UP|LEFT|RIGHT"}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ -> mapResult("swipe_screen", automation.swipeScreen(args.optString("direction", "DOWN"))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "tap_coordinates",
+                parametersSchemaJson = """{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"}},"required":["x","y"]}""",
+                purpose = "Tap any exact (x, y) pixel coordinate returned by inspect_screen on ANY app.",
+                inputSchema = """{"x":540,"y":960}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ -> mapResult("tap_coordinates", automation.tapCoordinates(args.optInt("x", 0), args.optInt("y", 0))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "wait_seconds",
+                parametersSchemaJson = """{"type":"object","properties":{"seconds":{"type":"number","minimum":0.3,"maximum":5.0}},"required":["seconds"]}""",
+                purpose = "Pause briefly (0.3 to 5 seconds) after opening an app or tapping a button so the next screen finishes loading before calling inspect_screen.",
+                inputSchema = """{"seconds":1.0}""",
+                handler = { args, _ -> mapResult("wait_seconds", automation.waitSeconds(args.optDouble("seconds", 1.0))) }
             )
         )
 
