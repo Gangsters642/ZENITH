@@ -42,5 +42,9 @@ data class AppSettings(
     val contextMessageLimit: Int = 16,
     val automationEnabled: Boolean = true,
     val wakeWordEnabled: Boolean = false,
-    val continuousVoiceMode: Boolean = false
+    val continuousVoiceMode: Boolean = true,
+    val elevenLabsEnabled: Boolean = false,
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = "",
+    val elevenLabsModelId: String = "eleven_multilingual_v2"
 )

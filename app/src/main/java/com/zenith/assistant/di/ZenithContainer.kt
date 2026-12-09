@@ -7,6 +7,7 @@ import com.zenith.assistant.automation.DeviceControlManager
 import com.zenith.assistant.automation.DirectCommsController
 import com.zenith.assistant.routines.RoutineRepository
 import com.zenith.assistant.voice.WakeWordController
+import com.zenith.assistant.voice.ZenithVoiceOutputManager
 import com.zenith.assistant.brain.ZenithBrainCore
 import com.zenith.assistant.brain.tools.ZenithAppToolsRegistrar
 import com.zenith.assistant.brain.tools.ZenithToolRegistry
@@ -46,6 +47,7 @@ class ZenithContainer(appContext: Context) {
     val wakeWordController = WakeWordController(this.appContext, settingsRepository)
     val speechRecognitionManager = SpeechRecognitionManager(this.appContext)
     val textToSpeechManager = TextToSpeechManager(this.appContext)
+    val voiceOutputManager = ZenithVoiceOutputManager(this.appContext)
 
     val memoryExtractor = MemoryExtractor()
     val memoryManager = MemoryManager(database.memoryDao(), memoryExtractor, database)
@@ -90,5 +92,6 @@ class ZenithContainer(appContext: Context) {
     fun release() {
         speechRecognitionManager.destroy()
         textToSpeechManager.shutdown()
+        voiceOutputManager.shutdown()
     }
 }

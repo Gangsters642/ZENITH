@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
@@ -238,6 +239,76 @@ fun RoutinesScreen(
                         checked = state.continuousVoiceMode,
                         onCheckedChange = viewModel::toggleContinuousVoice
                     )
+                }
+            }
+
+
+            // ElevenLabs Realistic Voice Configuration
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                var apiKeyInput by remember(state.elevenLabsApiKey) { mutableStateOf(state.elevenLabsApiKey) }
+                var voiceIdInput by remember(state.elevenLabsVoiceId) { mutableStateOf(state.elevenLabsVoiceId) }
+                var modelInput by remember(state.elevenLabsModelId) { mutableStateOf(state.elevenLabsModelId) }
+                var enabledInput by remember(state.elevenLabsEnabled) { mutableStateOf(state.elevenLabsEnabled) }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ElevenLabs Voice Engine", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (enabledInput && apiKeyInput.isNotBlank() && voiceIdInput.isNotBlank())
+                                "ACTIVE • Speaking with your ElevenLabs Voice ID."
+                            else
+                                "Enter your ElevenLabs API Key & Voice ID for realistic voice replies.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (enabledInput && apiKeyInput.isNotBlank() && voiceIdInput.isNotBlank()) Phase5Green else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = enabledInput,
+                        onCheckedChange = { checked ->
+                            enabledInput = checked
+                            viewModel.saveElevenLabsConfig(checked, apiKeyInput, voiceIdInput, modelInput)
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = { Text("ElevenLabs API Key") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = voiceIdInput,
+                    onValueChange = { voiceIdInput = it },
+                    label = { Text("ElevenLabs Voice ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = modelInput,
+                    onValueChange = { modelInput = it },
+                    label = { Text("Model ID (default: eleven_multilingual_v2)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { viewModel.saveElevenLabsConfig(true, apiKeyInput, voiceIdInput, modelInput) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Save & Enable") }
+                    OutlinedButton(
+                        onClick = { viewModel.testElevenLabsVoice(apiKeyInput, voiceIdInput, modelInput) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Test Voice") }
                 }
             }
 

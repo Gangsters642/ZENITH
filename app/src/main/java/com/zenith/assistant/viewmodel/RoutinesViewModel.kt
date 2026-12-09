@@ -6,11 +6,13 @@ import com.zenith.assistant.data.SettingsRepository
 import com.zenith.assistant.routines.RoutineRepository
 import com.zenith.assistant.routines.ZenithRoutine
 import com.zenith.assistant.voice.WakeWordController
+import com.zenith.assistant.voice.ZenithVoiceOutputManager
 import com.zenith.assistant.voice.ZenithWakeWordService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -18,14 +20,19 @@ data class RoutinesHubUiState(
     val routines: List<ZenithRoutine> = emptyList(),
     val wakeWordEnabled: Boolean = false,
     val wakeWordRunning: Boolean = false,
-    val continuousVoiceMode: Boolean = false,
+    val continuousVoiceMode: Boolean = true,
+    val elevenLabsEnabled: Boolean = false,
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = "",
+    val elevenLabsModelId: String = "eleven_multilingual_v2",
     val statusBanner: String? = null
 )
 
 class RoutinesViewModel(
     private val routineRepository: RoutineRepository,
     private val wakeWordController: WakeWordController,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val voiceOutputManager: ZenithVoiceOutputManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RoutinesHubUiState())
@@ -45,7 +52,11 @@ class RoutinesViewModel(
                         routines = list,
                         wakeWordEnabled = settings.wakeWordEnabled,
                         wakeWordRunning = running,
-                        continuousVoiceMode = settings.continuousVoiceMode
+                        continuousVoiceMode = settings.continuousVoiceMode,
+                        elevenLabsEnabled = settings.elevenLabsEnabled,
+                        elevenLabsApiKey = settings.elevenLabsApiKey,
+                        elevenLabsVoiceId = settings.elevenLabsVoiceId,
+                        elevenLabsModelId = settings.elevenLabsModelId
                     )
                 }
             }
@@ -63,6 +74,47 @@ class RoutinesViewModel(
         viewModelScope.launch {
             val res = wakeWordController.setContinuousVoiceMode(enabled)
             _uiState.update { it.copy(statusBanner = res.message) }
+        }
+    }
+
+    fun saveElevenLabsConfig(enabled: Boolean, apiKey: String, voiceId: String, modelId: String) {
+        viewModelScope.launch {
+            settingsRepository.updateSettings {
+                it.copy(
+                    elevenLabsEnabled = enabled,
+                    elevenLabsApiKey = apiKey.trim(),
+                    elevenLabsVoiceId = voiceId.trim(),
+                    elevenLabsModelId = modelId.trim().ifEmpty { "eleven_multilingual_v2" }
+                )
+            }
+            _uiState.update {
+                it.copy(statusBanner = if (enabled) "ElevenLabs Voice saved & ENABLED." else "ElevenLabs Voice settings saved.")
+            }
+        }
+    }
+
+    fun testElevenLabsVoice(apiKey: String, voiceId: String, modelId: String) {
+        viewModelScope.launch {
+            settingsRepository.updateSettings {
+                it.copy(
+                    elevenLabsEnabled = true,
+                    elevenLabsApiKey = apiKey.trim(),
+                    elevenLabsVoiceId = voiceId.trim(),
+                    elevenLabsModelId = modelId.trim().ifEmpty { "eleven_multilingual_v2" }
+                )
+            }
+            val current = settingsRepository.settingsFlow.first()
+            _uiState.update { it.copy(statusBanner = "Testing ElevenLabs voice...") }
+            voiceOutputManager.speak(
+                rawText = "Yes sir, hukum karein. ZENITH ElevenLabs voice ready hai.",
+                settings = current,
+                onError = { err ->
+                    _uiState.update { it.copy(statusBanner = "ElevenLabs failed ($err) — fallback TTS played.") }
+                },
+                onDone = {
+                    _uiState.update { it.copy(statusBanner = "Voice test complete.") }
+                }
+            )
         }
     }
 

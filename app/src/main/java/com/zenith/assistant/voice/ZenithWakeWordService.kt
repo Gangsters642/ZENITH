@@ -21,21 +21,41 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.zenith.assistant.MainActivity
 import com.zenith.assistant.ZenithApplication
-import com.zenith.assistant.ui.navigation.ZenithNavigationBus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 class ZenithWakeWordService : Service() {
 
+    private enum class AgentState {
+        WAKE_WORD,
+        SPEAKING,
+        COMMAND_LISTEN,
+        THINKING
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private var recognizer: SpeechRecognizer? = null
     private var isStopping = false
+    private var state: AgentState = AgentState.WAKE_WORD
+    private var consecutiveCommandTimeouts = 0
 
     private val restartRunnable = Runnable {
         if (!isStopping && !isPausedForActiveMic) {
-            startListeningCycle()
+            when (state) {
+                AgentState.WAKE_WORD -> startListening(forCommand = false)
+                AgentState.COMMAND_LISTEN -> startListening(forCommand = true)
+                else -> {}
+            }
         }
     }
 
@@ -56,6 +76,7 @@ class ZenithWakeWordService : Service() {
             ACTION_RESUME_MIC -> {
                 isPausedForActiveMic = false
                 if (!isStopping && _isRunning.value) {
+                    state = AgentState.WAKE_WORD
                     scheduleRestart(700L)
                 }
                 return START_STICKY
@@ -70,9 +91,12 @@ class ZenithWakeWordService : Service() {
 
         isStopping = false
         isPausedForActiveMic = false
+        state = AgentState.WAKE_WORD
+        consecutiveCommandTimeouts = 0
         activeInstance = this
+
         createChannel()
-        val notification = buildNotification("Listening for \"Hey Zenith\"...")
+        val notification = buildNotification("Standby • Say \"Hey Zenith\"")
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -87,16 +111,22 @@ class ZenithWakeWordService : Service() {
         }
 
         _isRunning.value = true
-        mainHandler.post { startListeningCycle() }
+        mainHandler.post { startListening(forCommand = false) }
         return START_STICKY
     }
 
-    private fun startListeningCycle() {
+    private fun startListening(forCommand: Boolean) {
         if (isStopping || isPausedForActiveMic) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             stopSelf()
             return
         }
+
+        state = if (forCommand) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
+        updateNotification(
+            if (forCommand) "Active • Listening for your command..."
+            else "Standby • Say \"Hey Zenith\""
+        )
 
         try {
             releaseRecognizer()
@@ -110,22 +140,48 @@ class ZenithWakeWordService : Service() {
                 override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
-                    if (!isPausedForActiveMic) scheduleRestart(900L)
+                    if (isStopping || isPausedForActiveMic) return
+                    if (forCommand) {
+                        consecutiveCommandTimeouts++
+                        if (consecutiveCommandTimeouts >= 2) {
+                            // User is silent -> return quietly to standby wake-word mode
+                            consecutiveCommandTimeouts = 0
+                            state = AgentState.WAKE_WORD
+                            scheduleRestart(600L)
+                        } else {
+                            scheduleRestart(450L)
+                        }
+                    } else {
+                        scheduleRestart(800L)
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (isStopping || isPausedForActiveMic) return
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                    if (matches.any { WakeWordMatcher.matches(it) }) {
-                        onWakeWordDetected()
-                    } else if (!isPausedForActiveMic) {
-                        scheduleRestart(500L)
+                    val best = matches.firstOrNull()?.trim().orEmpty()
+
+                    if (!forCommand) {
+                        if (matches.any { WakeWordMatcher.matches(it) }) {
+                            handleWakeWordTriggered()
+                        } else {
+                            scheduleRestart(450L)
+                        }
+                    } else {
+                        if (best.isEmpty()) {
+                            scheduleRestart(450L)
+                        } else {
+                            consecutiveCommandTimeouts = 0
+                            handleSpokenCommand(best)
+                        }
                     }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (isStopping || isPausedForActiveMic || forCommand) return
                     val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                     if (matches.any { WakeWordMatcher.matches(it) }) {
-                        onWakeWordDetected()
+                        handleWakeWordTriggered()
                     }
                 }
 
@@ -135,72 +191,96 @@ class ZenithWakeWordService : Service() {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, !forCommand)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                if (forCommand) {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                }
             }
             sr.startListening(intent)
         } catch (_: Exception) {
-            if (!isPausedForActiveMic) scheduleRestart(1500L)
+            scheduleRestart(1200L)
         }
     }
 
-    private fun onWakeWordDetected() {
-        // 1. Immediately pause and release the wake-word mic so VoiceScreen NEVER gets mic-busy error
-        isPausedForActiveMic = true
-        mainHandler.removeCallbacks(restartRunnable)
+    private fun handleWakeWordTriggered() {
         releaseRecognizer()
+        mainHandler.removeCallbacks(restartRunnable)
+        state = AgentState.SPEAKING
+        consecutiveCommandTimeouts = 0
+        updateNotification("Activated • Yes sir, hukum karein...")
 
-        // 2. Speak "Yes sir" immediately
-        val app = applicationContext as? ZenithApplication
-        runCatching {
-            app?.container?.textToSpeechManager?.speak("Yes sir", "en-US", 1.05f)
-        }
-
-        // 3. Signal VoiceScreen to auto-start listening and bring ZENITH to the foreground
-        ZenithNavigationBus.triggerWakeWordSession()
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        val app = applicationContext as? ZenithApplication ?: return
+        serviceScope.launch {
+            val settings = app.container.settingsRepository.settingsFlow.first()
+            app.container.voiceOutputManager.speak(
+                rawText = "Yes sir, hukum karein.",
+                settings = settings,
+                onDone = {
+                    if (!isStopping && !isPausedForActiveMic) {
+                        state = AgentState.COMMAND_LISTEN
+                        scheduleRestart(250L)
+                    }
+                }
             )
-            putExtra(EXTRA_WAKE_WORD_TRIGGERED, true)
         }
-        runCatching { startActivity(launchIntent) }
-
-        // 4. Post high-priority wake notification fallback (if Android blocks background launch without overlay permission)
-        postWakeNotification(launchIntent)
     }
 
-    private fun postWakeNotification(launchIntent: Intent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+    private fun handleSpokenCommand(commandText: String) {
+        releaseRecognizer()
+        mainHandler.removeCallbacks(restartRunnable)
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(WAKE_CHANNEL_ID, "ZENITH Wake Alerts", NotificationManager.IMPORTANCE_HIGH)
+        val lower = commandText.lowercase()
+        val sleepKeywords = listOf("stop listening", "bas karo", "band karo", "go to sleep", "sleep mode", "shukriya zenith", "bye zenith")
+        if (sleepKeywords.any { lower.contains(it) }) {
+            state = AgentState.SPEAKING
+            val app = applicationContext as? ZenithApplication ?: return
+            serviceScope.launch {
+                val settings = app.container.settingsRepository.settingsFlow.first()
+                app.container.voiceOutputManager.speak("Theek hai sir.", settings) {
+                    if (!isStopping && !isPausedForActiveMic) {
+                        state = AgentState.WAKE_WORD
+                        scheduleRestart(600L)
+                    }
+                }
+            }
+            return
+        }
+
+        state = AgentState.THINKING
+        updateNotification("Working: ${commandText.take(40)}")
+
+        val app = applicationContext as? ZenithApplication ?: return
+        serviceScope.launch {
+            val settings = app.container.settingsRepository.settingsFlow.first()
+            val voicePrompt = "[HANDS-FREE VOICE MODE: Execute required tools immediately. Reply in 1 very short natural spoken sentence (max 15 words), no markdown symbols, no long lists.] $commandText"
+
+            val outcome = app.container.chatRepository.sendMessage(
+                text = voicePrompt,
+                settings = settings
+            )
+
+            val replyText = outcome.fold(
+                onSuccess = { it.aiMessage.content },
+                onFailure = { "Sorry sir, connection issue aa gaya." }
+            )
+
+            state = AgentState.SPEAKING
+            updateNotification("Speaking reply...")
+
+            app.container.voiceOutputManager.speak(
+                rawText = replyText,
+                settings = settings,
+                onDone = {
+                    if (!isStopping && !isPausedForActiveMic) {
+                        // Continuous automation: immediately listen for next command even inside YouTube/other apps!
+                        state = if (settings.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
+                        scheduleRestart(300L)
+                    }
+                }
             )
         }
-        val pi = PendingIntent.getActivity(
-            this,
-            5002,
-            launchIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val alert = NotificationCompat.Builder(this, WAKE_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("ZENITH Activated")
-            .setContentText("Yes sir — listening for your command...")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setFullScreenIntent(pi, true)
-            .setAutoCancel(true)
-            .setTimeoutAfter(4000L)
-            .build()
-        nm.notify(WAKE_ALERT_ID, alert)
     }
 
     private fun releaseRecognizer() {
@@ -223,18 +303,25 @@ class ZenithWakeWordService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val ch = NotificationChannel(
                 CHANNEL_ID,
-                "ZENITH Wake-Word Service",
+                "ZENITH Hands-Free Voice Agent",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps hands-free Hey Zenith listening active."
+                description = "Keeps continuous background voice automation active."
             }
             nm.createNotificationChannel(ch)
         }
     }
 
+    private fun updateNotification(text: String) {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification(text))
+        }
+    }
+
     private fun buildNotification(text: String) = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-        .setContentTitle("ZENITH Hands-Free Active")
+        .setContentTitle("ZENITH Voice Agent")
         .setContentText(text)
         .setOngoing(true)
         .setContentIntent(
@@ -253,19 +340,17 @@ class ZenithWakeWordService : Service() {
         activeInstance = null
         mainHandler.removeCallbacks(restartRunnable)
         releaseRecognizer()
+        serviceScope.cancel()
         _isRunning.value = false
         super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL_ID = "zenith_wake_word_channel"
-        private const val WAKE_CHANNEL_ID = "zenith_wake_alert_channel"
         private const val NOTIFICATION_ID = 5001
-        private const val WAKE_ALERT_ID = 5002
         private const val ACTION_STOP = "com.zenith.assistant.STOP_WAKE_WORD"
         private const val ACTION_PAUSE_MIC = "com.zenith.assistant.PAUSE_WAKE_MIC"
         private const val ACTION_RESUME_MIC = "com.zenith.assistant.RESUME_WAKE_MIC"
-        const val EXTRA_WAKE_WORD_TRIGGERED = "zenith_wake_word_triggered"
 
         @Volatile
         private var isPausedForActiveMic = false
@@ -308,7 +393,10 @@ class ZenithWakeWordService : Service() {
             if (!_isRunning.value) return
             isPausedForActiveMic = false
             activeInstance?.let { svc ->
-                svc.mainHandler.post { svc.scheduleRestart(800L) }
+                svc.mainHandler.post {
+                    svc.state = AgentState.WAKE_WORD
+                    svc.scheduleRestart(700L)
+                }
                 return
             }
             val intent = Intent(context, ZenithWakeWordService::class.java).apply { action = ACTION_RESUME_MIC }

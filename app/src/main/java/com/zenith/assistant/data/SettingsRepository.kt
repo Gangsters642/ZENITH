@@ -39,6 +39,10 @@ class SettingsRepository(private val context: Context) {
         val AUTOMATION_ENABLED = booleanPreferencesKey("automation_enabled")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val CONTINUOUS_VOICE_MODE = booleanPreferencesKey("continuous_voice_mode")
+        val ELEVENLABS_ENABLED = booleanPreferencesKey("elevenlabs_enabled")
+        val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
+        val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
+        val ELEVENLABS_MODEL_ID = stringPreferencesKey("elevenlabs_model_id")
     }
 
     val settingsFlow: Flow<AppSettings> = context.zenithDataStore.data
@@ -69,6 +73,10 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AUTOMATION_ENABLED] = updated.automationEnabled
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
             prefs[Keys.CONTINUOUS_VOICE_MODE] = updated.continuousVoiceMode
+            prefs[Keys.ELEVENLABS_ENABLED] = updated.elevenLabsEnabled
+            prefs[Keys.ELEVENLABS_API_KEY] = updated.elevenLabsApiKey.trim()
+            prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId.trim()
+            prefs[Keys.ELEVENLABS_MODEL_ID] = updated.elevenLabsModelId.trim().ifEmpty { "eleven_multilingual_v2" }
         }
     }
 
@@ -97,7 +105,11 @@ class SettingsRepository(private val context: Context) {
             contextMessageLimit = (prefs[Keys.CONTEXT_MESSAGE_LIMIT] ?: 16).coerceIn(4, 30),
             automationEnabled = prefs[Keys.AUTOMATION_ENABLED] ?: true,
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
-            continuousVoiceMode = prefs[Keys.CONTINUOUS_VOICE_MODE] ?: false
+            continuousVoiceMode = prefs[Keys.CONTINUOUS_VOICE_MODE] ?: true,
+            elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
+            elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY] ?: "",
+            elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "",
+            elevenLabsModelId = prefs[Keys.ELEVENLABS_MODEL_ID] ?: "eleven_multilingual_v2"
         )
     }
 }
