@@ -5,6 +5,9 @@ import com.zenith.assistant.ai.AIGatewayManager
 import com.zenith.assistant.automation.AutomationActionResult
 import com.zenith.assistant.automation.AutomationGateway
 import com.zenith.assistant.automation.DeviceControlGateway
+import com.zenith.assistant.automation.DirectCommsGateway
+import com.zenith.assistant.routines.RoutineGateway
+import com.zenith.assistant.voice.WakeWordGateway
 import com.zenith.assistant.automation.GlobalActionType
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
@@ -41,6 +44,9 @@ object ZenithAppToolsRegistrar {
         releaseService: GitHubReleaseService? = null,
         automationGateway: AutomationGateway? = null,
         deviceControl: DeviceControlGateway? = null,
+        routineGateway: RoutineGateway? = null,
+        wakeWordGateway: WakeWordGateway? = null,
+        directCommsGateway: DirectCommsGateway? = null,
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
@@ -66,6 +72,7 @@ object ZenithAppToolsRegistrar {
         if (deviceControl != null) {
             registerDeviceControlTools(registry, deviceControl)
         }
+        registerPhase5Tools(registry, routineGateway, wakeWordGateway, directCommsGateway)
         if (enableNavigationTool) {
             registerNavigationTools(registry)
         }
@@ -1282,11 +1289,156 @@ object ZenithAppToolsRegistrar {
     }
 
 
+
+    private fun registerPhase5Tools(
+        registry: ZenithToolRegistry,
+        routineGateway: RoutineGateway?,
+        wakeWordGateway: WakeWordGateway?,
+        commsGateway: DirectCommsGateway?
+    ) {
+        fun mapRes(toolName: String, res: AutomationActionResult): ToolExecutionResult {
+            val status = when {
+                res.success -> ToolExecutionStatus.COMPLETED
+                res.requiresPermission -> ToolExecutionStatus.REQUIRES_PERMISSION_OR_CONFIRMATION
+                else -> ToolExecutionStatus.FAILED
+            }
+            return ToolExecutionResult(toolName, status, res.message)
+        }
+
+        if (wakeWordGateway != null) {
+            registry.register(
+                RegisteredTool(
+                    name = "set_wake_word_service",
+                    parametersSchemaJson = """{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}""",
+                    purpose = "Turn the background 'Hey Zenith' hands-free wake-word foreground service ON or OFF.",
+                    inputSchema = """{"enabled":true|false}""",
+                    permissionRequirement = "RECORD_AUDIO",
+                    handler = { args, _ -> mapRes("set_wake_word_service", wakeWordGateway.setWakeWordEnabled(args.optBoolean("enabled", true))) }
+                )
+            )
+            registry.register(
+                RegisteredTool(
+                    name = "set_continuous_voice_mode",
+                    parametersSchemaJson = """{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}""",
+                    purpose = "Turn continuous hands-free voice conversation mode ON or OFF.",
+                    inputSchema = """{"enabled":true|false}""",
+                    handler = { args, _ -> mapRes("set_continuous_voice_mode", wakeWordGateway.setContinuousVoiceMode(args.optBoolean("enabled", true))) }
+                )
+            )
+        }
+
+        if (routineGateway != null) {
+            registry.register(
+                RegisteredTool(
+                    name = "create_routine",
+                    parametersSchemaJson = """{"type":"object","properties":{"name":{"type":"string"},"prompt":{"type":"string"},"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59}},"required":["name","prompt","hour","minute"]}""",
+                    purpose = "Schedule a daily background ZENITH Brain routine using Android WorkManager.",
+                    inputSchema = """{"name":"string","prompt":"string","hour":0..23,"minute":0..59}""",
+                    handler = { args, _ ->
+                        val r = routineGateway.createRoutine(
+                            name = args.optString("name"),
+                            prompt = args.optString("prompt"),
+                            hour = args.optInt("hour", 8),
+                            minute = args.optInt("minute", 0)
+                        )
+                        ToolExecutionResult("create_routine", ToolExecutionStatus.COMPLETED, "Scheduled routine '${r.name}' daily at ${r.formattedTime()}.")
+                    }
+                )
+            )
+            registry.register(
+                RegisteredTool(
+                    name = "list_routines",
+                    parametersSchemaJson = """{"type":"object","properties":{}}""",
+                    purpose = "List all scheduled ZENITH background routines.",
+                    inputSchema = "{}",
+                    handler = { _, _ ->
+                        val all = routineGateway.getAllRoutines()
+                        val arr = JSONArray().apply {
+                            all.forEach { r ->
+                                put(JSONObject().put("id", r.id).put("name", r.name).put("time", r.formattedTime()).put("enabled", r.enabled).put("prompt", r.prompt))
+                            }
+                        }
+                        ToolExecutionResult("list_routines", ToolExecutionStatus.COMPLETED, "Found ${all.size} routine(s).", JSONObject().put("routines", arr).toString())
+                    }
+                )
+            )
+            registry.register(
+                RegisteredTool(
+                    name = "toggle_routine",
+                    parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"},"enabled":{"type":"boolean"}},"required":["nameOrId","enabled"]}""",
+                    purpose = "Enable or pause a scheduled ZENITH routine by name or ID.",
+                    inputSchema = """{"nameOrId":"string","enabled":true|false}""",
+                    handler = { args, _ ->
+                        val r = routineGateway.setRoutineEnabled(args.optString("nameOrId"), args.optBoolean("enabled", true))
+                        if (r != null) ToolExecutionResult("toggle_routine", ToolExecutionStatus.COMPLETED, "Routine '${r.name}' is now ${if (r.enabled) "ENABLED" else "PAUSED"}.")
+                        else ToolExecutionResult("toggle_routine", ToolExecutionStatus.FAILED, "Routine not found.")
+                    }
+                )
+            )
+            registry.register(
+                RegisteredTool(
+                    name = "delete_routine",
+                    parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}},"required":["nameOrId"]}""",
+                    purpose = "Cancel and permanently delete a scheduled ZENITH routine.",
+                    inputSchema = """{"nameOrId":"string"}""",
+                    handler = { args, _ ->
+                        val ok = routineGateway.deleteRoutine(args.optString("nameOrId"))
+                        if (ok) ToolExecutionResult("delete_routine", ToolExecutionStatus.COMPLETED, "Deleted routine and cancelled its schedule.")
+                        else ToolExecutionResult("delete_routine", ToolExecutionStatus.FAILED, "Routine not found.")
+                    }
+                )
+            )
+            registry.register(
+                RegisteredTool(
+                    name = "run_routine_now",
+                    parametersSchemaJson = """{"type":"object","properties":{"nameOrId":{"type":"string"}},"required":["nameOrId"]}""",
+                    purpose = "Trigger a scheduled ZENITH routine immediately in the background.",
+                    inputSchema = """{"nameOrId":"string"}""",
+                    handler = { args, _ ->
+                        val r = routineGateway.runRoutineNow(args.optString("nameOrId"))
+                        if (r != null) ToolExecutionResult("run_routine_now", ToolExecutionStatus.COMPLETED, "Queued routine '${r.name}' to execute now.")
+                        else ToolExecutionResult("run_routine_now", ToolExecutionStatus.FAILED, "Routine not found.")
+                    }
+                )
+            )
+        }
+
+        if (commsGateway != null) {
+            registry.register(
+                RegisteredTool(
+                    name = "dial_phone_number",
+                    parametersSchemaJson = """{"type":"object","properties":{"phoneNumber":{"type":"string"}},"required":["phoneNumber"]}""",
+                    purpose = "Open the Android Phone Dialer pre-filled with a phone number for user-confirmed calling.",
+                    inputSchema = """{"phoneNumber":"string"}""",
+                    handler = { args, _ -> mapRes("dial_phone_number", commsGateway.dialNumber(args.optString("phoneNumber"))) }
+                )
+            )
+            registry.register(
+                RegisteredTool(
+                    name = "draft_sms",
+                    parametersSchemaJson = """{"type":"object","properties":{"phoneNumber":{"type":"string"},"message":{"type":"string"}},"required":["phoneNumber","message"]}""",
+                    purpose = "Open Android Messages with a pre-filled SMS draft for user confirmation.",
+                    inputSchema = """{"phoneNumber":"string","message":"string"}""",
+                    handler = { args, _ -> mapRes("draft_sms", commsGateway.draftSms(args.optString("phoneNumber"), args.optString("message"))) }
+                )
+            )
+            registry.register(
+                RegisteredTool(
+                    name = "draft_whatsapp_message",
+                    parametersSchemaJson = """{"type":"object","properties":{"phoneNumber":{"type":"string"},"message":{"type":"string"}},"required":["phoneNumber","message"]}""",
+                    purpose = "Open WhatsApp with a pre-filled chat message to a phone number (include country code e.g. +92...) for user confirmation.",
+                    inputSchema = """{"phoneNumber":"string","message":"string"}""",
+                    handler = { args, _ -> mapRes("draft_whatsapp_message", commsGateway.draftWhatsApp(args.optString("phoneNumber"), args.optString("message"))) }
+                )
+            )
+        }
+    }
+
     private fun registerNavigationTools(registry: ZenithToolRegistry) {
         registry.register(
             RegisteredTool(
                 name = "navigate_to_screen",
-                parametersSchemaJson = """{"type":"object","properties":{"screen":{"type":"string","enum":["HOME","CHAT","VOICE","MEMORY","SETTINGS","UPDATES","AUTOMATION"]}},"required":["screen"]}""",
+                parametersSchemaJson = """{"type":"object","properties":{"screen":{"type":"string","enum":["HOME","CHAT","VOICE","MEMORY","SETTINGS","UPDATES","AUTOMATION","ROUTINES"]}},"required":["screen"]}""",
                 purpose = "Open a specific screen inside the ZENITH app (HOME, CHAT, VOICE, MEMORY, SETTINGS, or UPDATES).",
                 inputSchema = """{"screen":"HOME|CHAT|VOICE|MEMORY|SETTINGS|UPDATES"}""",
                 handler = { args, _ ->
@@ -1299,6 +1451,7 @@ object ZenithAppToolsRegistrar {
                         "SETTINGS" -> ZenithRoutes.SETTINGS
                         "UPDATES", "UPDATE_CENTER" -> ZenithRoutes.UPDATES
                         "AUTOMATION", "AUTOMATION_HUB" -> ZenithRoutes.AUTOMATION
+                        "ROUTINES", "WAKE_WORD" -> ZenithRoutes.ROUTINES
                         else -> null
                     } ?: return@RegisteredTool ToolExecutionResult(
                         toolName = "navigate_to_screen",

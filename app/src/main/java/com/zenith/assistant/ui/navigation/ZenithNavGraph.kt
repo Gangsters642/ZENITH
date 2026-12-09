@@ -7,6 +7,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.zenith.assistant.ui.screens.AutomationScreen
+import com.zenith.assistant.ui.screens.RoutinesScreen
 import com.zenith.assistant.ui.screens.ChatScreen
 import com.zenith.assistant.ui.screens.HomeScreen
 import com.zenith.assistant.ui.screens.MemoryVaultScreen
@@ -14,6 +15,7 @@ import com.zenith.assistant.ui.screens.SettingsScreen
 import com.zenith.assistant.ui.screens.UpdateCenterScreen
 import com.zenith.assistant.ui.screens.VoiceScreen
 import com.zenith.assistant.viewmodel.AutomationViewModel
+import com.zenith.assistant.viewmodel.RoutinesViewModel
 import com.zenith.assistant.viewmodel.ChatViewModel
 import com.zenith.assistant.viewmodel.HomeViewModel
 import com.zenith.assistant.viewmodel.MemoryViewModel
@@ -30,6 +32,7 @@ object ZenithRoutes {
     const val SETTINGS = "settings"
     const val UPDATES = "updates"
     const val AUTOMATION = "automation"
+    const val ROUTINES = "routines"
 }
 
 @Composable
@@ -92,7 +95,8 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenUpdates = { navController.navigate(ZenithRoutes.UPDATES) },
-                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) }
+                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) },
+                onOpenRoutines = { navController.navigate(ZenithRoutes.ROUTINES) }
             )
         }
 
@@ -107,6 +111,14 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
         composable(ZenithRoutes.AUTOMATION) {
             val vm: AutomationViewModel = viewModel(factory = factory)
             AutomationScreen(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(ZenithRoutes.ROUTINES) {
+            val vm: RoutinesViewModel = viewModel(factory = factory)
+            RoutinesScreen(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() }
             )

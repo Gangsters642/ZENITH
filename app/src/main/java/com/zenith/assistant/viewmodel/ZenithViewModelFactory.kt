@@ -53,6 +53,8 @@ class ZenithViewModelFactory(
                 ) as T
             modelClass.isAssignableFrom(AutomationViewModel::class.java) ->
                 AutomationViewModel(container.automationManager, container.deviceControlManager, container.settingsRepository) as T
+            modelClass.isAssignableFrom(RoutinesViewModel::class.java) ->
+                RoutinesViewModel(container.routineRepository, container.wakeWordController, container.settingsRepository) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

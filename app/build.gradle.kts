@@ -23,8 +23,8 @@ android {
         applicationId = "com.zenith.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.5.1"
+        versionCode = 11
+        versionName = "1.6.0"
 
         buildConfigField("String", "GITHUB_OWNER", "\"Gangsters642\"")
         buildConfigField("String", "GITHUB_REPO", "\"ZENITH\"")
@@ -90,6 +90,7 @@ ksp {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     val roomVersion = "2.6.1"
 
     implementation("androidx.core:core-ktx:1.15.0")

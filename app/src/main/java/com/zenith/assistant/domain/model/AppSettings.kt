@@ -40,5 +40,7 @@ data class AppSettings(
     val responseStyle: ResponseStyle = ResponseStyle.BALANCED,
     val memoryEnabled: Boolean = true,
     val contextMessageLimit: Int = 16,
-    val automationEnabled: Boolean = true
+    val automationEnabled: Boolean = true,
+    val wakeWordEnabled: Boolean = false,
+    val continuousVoiceMode: Boolean = false
 )

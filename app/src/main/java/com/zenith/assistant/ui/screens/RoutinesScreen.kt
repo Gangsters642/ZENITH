@@ -1,0 +1,262 @@
+package com.zenith.assistant.ui.screens
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zenith.assistant.ui.components.GlassCard
+import com.zenith.assistant.viewmodel.RoutinesViewModel
+
+private val Phase5Green = Color(0xFF1EE6A8)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RoutinesScreen(
+    viewModel: RoutinesViewModel,
+    onNavigateBack: () -> Unit
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val primary = MaterialTheme.colorScheme.primary
+    var showAddDialog by remember { mutableStateOf(false) }
+
+    val wakePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants[Manifest.permission.RECORD_AUDIO] == true) {
+            viewModel.toggleWakeWord(true)
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Routines & Hands-Free", style = MaterialTheme.typography.titleMedium)
+                        Text("Phase 5 • Wake-Word & Background Agent", style = MaterialTheme.typography.labelMedium, color = primary)
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = primary)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showAddDialog = true },
+                containerColor = primary,
+                contentColor = MaterialTheme.colorScheme.background
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "New Routine")
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (state.statusBanner != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = primary.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(state.statusBanner.orEmpty(), style = MaterialTheme.typography.labelMedium, color = primary, modifier = Modifier.weight(1f))
+                        TextButton(onClick = viewModel::dismissBanner) { Text("OK") }
+                    }
+                }
+            }
+
+            // Hands-Free Wake-Word Card
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Mic, contentDescription = null, tint = if (state.wakeWordRunning) Phase5Green else primary)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text("\"Hey Zenith\" Wake-Word", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (state.wakeWordRunning) "ACTIVE • Foreground listener running."
+                                else "OFF • Runs Android foreground mic service to wake ZENITH hands-free.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = state.wakeWordRunning,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                val perms = buildList {
+                                    add(Manifest.permission.RECORD_AUDIO)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        add(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }.toTypedArray()
+                                wakePermLauncher.launch(perms)
+                            } else {
+                                viewModel.toggleWakeWord(false)
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Continuous Voice Loop Toggle
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Continuous Voice Mode", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Keep Voice mode ready for follow-up commands without tapping mic each time.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Switch(
+                        checked = state.continuousVoiceMode,
+                        onCheckedChange = viewModel::toggleContinuousVoice
+                    )
+                }
+            }
+
+            Text("SCHEDULED ROUTINES (${state.routines.size})", style = MaterialTheme.typography.labelMedium, color = primary)
+
+            if (state.routines.isEmpty()) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "No scheduled routines yet. Tap + or ask ZENITH Brain: \"Subah 8 baje daily briefing routine set kar do\".",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else {
+                state.routines.forEach { routine ->
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Schedule, contentDescription = null, tint = primary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text("${routine.name} • ${routine.formattedTime()}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(routine.prompt, style = MaterialTheme.typography.bodyMedium)
+                                    if (routine.lastResult.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("Last: ${routine.lastResult.take(120)}", style = MaterialTheme.typography.labelMedium, color = Phase5Green)
+                                    }
+                                }
+                            }
+                            Switch(checked = routine.enabled, onCheckedChange = { viewModel.toggleRoutine(routine.id, it) })
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                            IconButton(onClick = { viewModel.runRoutineNow(routine.id) }) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Run Now", tint = Phase5Green)
+                            }
+                            IconButton(onClick = { viewModel.deleteRoutine(routine.id) }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        var name by remember { mutableStateOf("") }
+        var prompt by remember { mutableStateOf("") }
+        var hourStr by remember { mutableStateOf("8") }
+        var minStr by remember { mutableStateOf("0") }
+
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("New Scheduled Routine") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Routine Name") }, singleLine = true)
+                    OutlinedTextField(value = prompt, onValueChange = { prompt = it }, label = { Text("Instruction for ZENITH Brain") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = hourStr, onValueChange = { hourStr = it.filter(Char::isDigit) }, label = { Text("Hour (0-23)") }, modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(value = minStr, onValueChange = { minStr = it.filter(Char::isDigit) }, label = { Text("Min (0-59)") }, modifier = Modifier.weight(1f), singleLine = true)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.createRoutine(name, prompt, hourStr.toIntOrNull() ?: 8, minStr.toIntOrNull() ?: 0)
+                    showAddDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}

@@ -80,7 +80,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit,
     onOpenUpdates: () -> Unit = {},
-    onOpenAutomation: () -> Unit = {}
+    onOpenAutomation: () -> Unit = {},
+    onOpenRoutines: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val form = state.form
@@ -586,6 +587,29 @@ fun SettingsScreen(
                         Text(
                             text = if (state.settings.automationEnabled) "Master Switch ON • Tap to manage Accessibility & Notifications"
                             else "Master Switch OFF • Tap to enable Android Automation",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Text("OPEN", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.Bold)
+                }
+            }
+
+
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenRoutines
+            ) {
+                Text("PHASE 5 • HANDS-FREE & ROUTINES", style = MaterialTheme.typography.labelMedium, color = primary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Wake-Word & Scheduled Routines", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Configure 'Hey Zenith' background listener, continuous voice, and daily Brain routines.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
