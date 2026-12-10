@@ -108,8 +108,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         val payload = JSONObject().apply {
             put("appPackage", pkg)
             put("elementCount", lines.size)
-            put("screenMap", lines.joinToString("
-"))
+            put("screenMap", lines.joinToString("\n"))
         }
         return AutomationActionResult(
             true,
