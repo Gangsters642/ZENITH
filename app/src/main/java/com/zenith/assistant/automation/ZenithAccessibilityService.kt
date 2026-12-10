@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 class ZenithAccessibilityService : AccessibilityService() {
 
@@ -52,6 +53,80 @@ class ZenithAccessibilityService : AccessibilityService() {
         val lines = mutableListOf<String>()
         collectText(root, lines, maxElements)
         return lines.distinct()
+    }
+
+
+    private val indexedBounds = ConcurrentHashMap<Int, Rect>()
+
+    fun seeScreenNumbered(maxItems: Int = 250): Pair<AutomationActionResult, JSONObject> {
+        val root = rootInActiveWindow
+            ?: return AutomationActionResult(false, message = "No active window available to read.") to JSONObject()
+
+        indexedBounds.clear()
+        val lines = mutableListOf<String>()
+        val seenKeys = HashSet<String>()
+        val rect = Rect()
+        val pkg = root.packageName?.toString().orEmpty()
+
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || lines.size >= maxItems) return
+            if (node.isVisibleToUser) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val label = when {
+                    text.isNotEmpty() && desc.isNotEmpty() && !desc.equals(text, ignoreCase = true) -> "$text ($desc)"
+                    text.isNotEmpty() -> text
+                    desc.isNotEmpty() -> desc
+                    node.isEditable -> "[Text Input Box]"
+                    else -> ""
+                }
+                if (label.isNotEmpty()) {
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty && rect.width() > 4 && rect.height() > 4) {
+                        val dedupKey = "${label.take(60)}@${rect.centerX() / 20},${rect.centerY() / 20}"
+                        if (seenKeys.add(dedupKey)) {
+                            val id = lines.size + 1
+                            indexedBounds[id] = Rect(rect)
+                            val tag = when {
+                                node.isEditable -> " [INPUT]"
+                                node.isClickable -> " [TAP]"
+                                else -> ""
+                            }
+                            lines.add("[$id] ${label.take(120)}$tag")
+                        }
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                if (lines.size >= maxItems) break
+                walk(node.getChild(i))
+            }
+        }
+
+        walk(root)
+
+        val payload = JSONObject().apply {
+            put("appPackage", pkg)
+            put("elementCount", lines.size)
+            put("screenMap", lines.joinToString("
+"))
+        }
+        return AutomationActionResult(
+            true,
+            message = "Read full screen ($pkg): ${lines.size} numbered elements ready for tap_id."
+        ) to payload
+    }
+
+    fun tapElementById(id: Int): AutomationActionResult {
+        val rect = indexedBounds[id]
+            ?: return AutomationActionResult(
+                false,
+                message = "Element ID [$id] not found. Call see_screen first to get current IDs."
+            )
+        val res = performTapCoordinates(rect.exactCenterX(), rect.exactCenterY())
+        return if (res.success) {
+            AutomationActionResult(true, message = "Tapped element [$id] at (${rect.centerX()}, ${rect.centerY()}).")
+        } else res
     }
 
     fun inspectActiveScreen(maxElements: Int = 160): Pair<AutomationActionResult, JSONArray> {

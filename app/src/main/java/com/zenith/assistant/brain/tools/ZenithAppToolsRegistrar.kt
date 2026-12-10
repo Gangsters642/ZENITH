@@ -1106,6 +1106,33 @@ object ZenithAppToolsRegistrar {
 
         registry.register(
             RegisteredTool(
+                name = "see_screen",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Read the ENTIRE currently visible Android screen (ALL chats, unread badges, videos, buttons, input boxes) as a clean numbered list [1], [2], [3]... ALWAYS call this before tapping on WhatsApp, YouTube, or any app.",
+                inputSchema = "{}",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { _, _ ->
+                    val (res, data) = automation.seeScreen()
+                    mapResult("see_screen", res, data)
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "tap_id",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"integer","minimum":1,"description":"Element number from see_screen"}},"required":["id"]}""",
+                purpose = "Tap the exact screen element corresponding to the numbered [id] returned by see_screen. Most reliable way to open any chat, video, or button on ANY app.",
+                inputSchema = """{"id":2}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("tap_id", automation.tapElementId(args.optInt("id", -1)))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
                 name = "inspect_screen",
                 parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Inspect the live UI of ANY currently open app: returns visible buttons, chats, videos, input boxes, and their exact (x, y) screen coordinates so you can tap or type accurately.",

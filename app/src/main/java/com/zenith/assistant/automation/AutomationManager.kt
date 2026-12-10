@@ -6,6 +6,7 @@ import com.zenith.assistant.data.SettingsRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
+import org.json.JSONObject
 
 interface AutomationGateway {
     suspend fun getPermissionStatus(): AutomationPermissionStatus
@@ -22,6 +23,8 @@ interface AutomationGateway {
     suspend fun scrollScreen(direction: String): AutomationActionResult
     suspend fun typeIntoFocused(text: String, submit: Boolean = false): AutomationActionResult
     suspend fun inspectScreen(): Pair<AutomationActionResult, JSONArray>
+    suspend fun seeScreen(): Pair<AutomationActionResult, JSONObject>
+    suspend fun tapElementId(id: Int): AutomationActionResult
     suspend fun swipeScreen(direction: String): AutomationActionResult
     suspend fun tapCoordinates(x: Int, y: Int): AutomationActionResult
     suspend fun waitSeconds(seconds: Double): AutomationActionResult
@@ -162,6 +165,20 @@ class AutomationManager(
         val service = ZenithAccessibilityService.instance
             ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.") to JSONArray()
         return service.inspectActiveScreen()
+    }
+
+    override suspend fun seeScreen(): Pair<AutomationActionResult, JSONObject> {
+        requireMasterEnabled()?.let { return it to JSONObject() }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.") to JSONObject()
+        return service.seeScreenNumbered()
+    }
+
+    override suspend fun tapElementId(id: Int): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.tapElementById(id)
     }
 
     override suspend fun swipeScreen(direction: String): AutomationActionResult {

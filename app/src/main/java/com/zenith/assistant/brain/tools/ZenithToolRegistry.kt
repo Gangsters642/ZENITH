@@ -7,16 +7,25 @@ class ZenithToolRegistry {
 
     private val tools = linkedMapOf<String, RegisteredTool>()
 
+    @Volatile
+    var activeAllowedToolNames: Set<String>? = null
+
+    private fun filteredTools(): List<RegisteredTool> {
+        val allow = activeAllowedToolNames
+        return if (allow.isNullOrEmpty()) tools.values.toList()
+        else tools.values.filter { it.name in allow }
+    }
+
     fun register(tool: RegisteredTool) {
         tools[tool.name] = tool
     }
 
-    fun getAllTools(): List<RegisteredTool> = tools.values.toList()
+    fun getAllTools(): List<RegisteredTool> = filteredTools()
 
     fun getTool(name: String): RegisteredTool? = tools[name]
 
     fun toAIToolSpecs(): List<AIToolSpec> {
-        return tools.values
+        return filteredTools()
             .filter { it.isAvailable() }
             .map { tool ->
                 AIToolSpec(
@@ -28,7 +37,7 @@ class ZenithToolRegistry {
     }
 
     fun buildCapabilityManifest(): String {
-        val available = tools.values.filter { it.isAvailable() }
+        val available = filteredTools().filter { it.isAvailable() }
         if (available.isEmpty()) return "No application tools are currently registered."
         return available.joinToString("\n") { tool ->
             "- ${tool.name}: ${tool.purpose} | input=${tool.inputSchema} | permissions=${tool.permissionRequirement}"

@@ -255,17 +255,23 @@ class ZenithWakeWordService : Service() {
         }
 
         state = AgentState.THINKING
-        updateNotification("Working: ${commandText.take(40)}")
+        updateNotification("Heard: \"${commandText.take(45)}\"")
 
         val app = applicationContext as? ZenithApplication ?: return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[HANDS-FREE AGENT MODE: You have universal Android GUI tools (open_android_app, inspect_screen, swipe_screen, click_screen_element, tap_coordinates, type_into_focused_field, wait_seconds, perform_global_action). Use them in multi-step chains on ANY app (WhatsApp, YouTube, etc.) — call inspect_screen first if unsure what is on screen. For unread/new messages on WhatsApp or any app, ALWAYS call list_active_notifications AND inspect_screen (read ALL visible chats & unread count badges). To open any chat or button, use tap_coordinates(x, y) from inspect_screen or click_screen_element. NEVER stop after opening an app if the user asked a question about its chats or messages. After executing, reply in 1 very short natural spoken sentence (max 12 words), no markdown.] $commandText"
+            val voicePrompt = "[HANDS-FREE LIVE AGENT: User is currently controlling their phone by voice. ALWAYS call see_screen to read the full visible app (all WhatsApp chats, unread counts, YouTube videos, buttons) before answering or tapping. Use tap_id(id) to open any chat/video/button, type_into_focused_field(text, submit=true) to type/send, swipe_screen(DOWN/UP) to scroll, and list_active_notifications for unread alerts. Execute actions immediately without asking permission unless destructive. Reply in 1 short natural spoken sentence (max 15 words), no markdown.] $commandText"
 
-            val outcome = app.container.chatRepository.sendMessage(
-                text = voicePrompt,
-                settings = settings
-            )
+            val prevFilter = app.container.toolRegistry.activeAllowedToolNames
+            app.container.toolRegistry.activeAllowedToolNames = HANDS_FREE_TOOL_ALLOWLIST
+            val outcome = try {
+                app.container.chatRepository.sendMessage(
+                    text = voicePrompt,
+                    settings = settings
+                )
+            } finally {
+                app.container.toolRegistry.activeAllowedToolNames = prevFilter
+            }
 
             val replyText = outcome.fold(
                 onSuccess = { it.aiMessage.content },
@@ -273,7 +279,7 @@ class ZenithWakeWordService : Service() {
             )
 
             state = AgentState.SPEAKING
-            updateNotification("Speaking reply...")
+            updateNotification("Reply: ${replyText.take(48)}")
 
             app.container.voiceOutputManager.speak(
                 rawText = replyText,
@@ -352,6 +358,37 @@ class ZenithWakeWordService : Service() {
     }
 
     companion object {
+        private val HANDS_FREE_TOOL_ALLOWLIST = setOf(
+            "see_screen",
+            "tap_id",
+            "click_screen_element",
+            "tap_coordinates",
+            "swipe_screen",
+            "scroll_screen",
+            "type_into_focused_field",
+            "wait_seconds",
+            "perform_global_action",
+            "open_android_app",
+            "list_installed_apps",
+            "list_active_notifications",
+            "dismiss_notification",
+            "get_device_status",
+            "set_volume",
+            "set_flashlight",
+            "set_brightness",
+            "set_dnd_mode",
+            "set_battery_saver",
+            "set_alarm",
+            "set_timer",
+            "open_device_settings",
+            "search_contacts",
+            "dial_phone_number",
+            "draft_sms",
+            "draft_whatsapp_message",
+            "save_memory",
+            "search_memory"
+        )
+
         private const val CHANNEL_ID = "zenith_wake_word_channel"
         private const val NOTIFICATION_ID = 5001
         private const val ACTION_STOP = "com.zenith.assistant.STOP_WAKE_WORD"

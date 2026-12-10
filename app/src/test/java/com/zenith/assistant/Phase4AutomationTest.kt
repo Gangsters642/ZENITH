@@ -99,6 +99,12 @@ class Phase4AutomationTest {
         override suspend fun inspectScreen() =
             if (accessibilityOn) AutomationActionResult(true, message = "Inspected.") to JSONArray()
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.") to JSONArray()
+        override suspend fun seeScreen() =
+            if (accessibilityOn) AutomationActionResult(true, message = "Read screen.") to JSONObject().put("screenMap", "[1] Ali [TAP]")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.") to JSONObject()
+        override suspend fun tapElementId(id: Int) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Tapped [$id].")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
         override suspend fun swipeScreen(direction: String) =
             if (accessibilityOn) AutomationActionResult(true, message = "Swiped $direction.")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
