@@ -92,5 +92,9 @@
             android:name=".voice.ZenithWakeWordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".overlay.ZenithFloatingBubbleService"
+            android:exported="false" />
     </application>
 </manifest>

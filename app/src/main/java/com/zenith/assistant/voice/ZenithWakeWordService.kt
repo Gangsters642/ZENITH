@@ -21,6 +21,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.zenith.assistant.MainActivity
 import com.zenith.assistant.ZenithApplication
+import com.zenith.assistant.automation.OfflineFastLaneRouter
+import com.zenith.assistant.web.ZenithLiveAgentBus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -77,14 +79,29 @@ class ZenithWakeWordService : Service() {
                 isPausedForActiveMic = false
                 if (!isStopping && _isRunning.value) {
                     state = AgentState.WAKE_WORD
+                    _liveVisualState.value = "IDLE"
                     scheduleRestart(700L)
                 }
                 return START_STICKY
+            }
+            ACTION_INSTANT_LISTEN -> {
+                if (_isRunning.value && !isStopping) {
+                    isPausedForActiveMic = false
+                    consecutiveCommandTimeouts = 0
+                    mainHandler.removeCallbacks(restartRunnable)
+                    releaseRecognizer()
+                    state = AgentState.COMMAND_LISTEN
+                    _liveVisualState.value = "LISTENING"
+                    mainHandler.post { startListening(forCommand = true) }
+                    return START_STICKY
+                }
+                // Service not yet running -> fall through to startForeground and listen immediately
             }
         }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             _isRunning.value = false
+        _liveVisualState.value = "IDLE"
             stopSelf()
             return START_NOT_STICKY
         }
@@ -96,7 +113,7 @@ class ZenithWakeWordService : Service() {
         activeInstance = this
 
         createChannel()
-        val notification = buildNotification("Standby • Say \"Hey\" or \"Buddy\"")
+        val notification = buildNotification("Standby • Say \"Hey Pablo\" or \"Hey\"")
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -106,12 +123,14 @@ class ZenithWakeWordService : Service() {
             }
         } catch (_: Exception) {
             _isRunning.value = false
+        _liveVisualState.value = "IDLE"
             stopSelf()
             return START_NOT_STICKY
         }
 
         _isRunning.value = true
-        mainHandler.post { startListening(forCommand = false) }
+        val instant = (intent?.action == ACTION_INSTANT_LISTEN)
+        mainHandler.post { startListening(forCommand = instant) }
         return START_STICKY
     }
 
@@ -123,9 +142,10 @@ class ZenithWakeWordService : Service() {
         }
 
         state = if (forCommand) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
+        _liveVisualState.value = if (forCommand) "LISTENING" else "IDLE"
         updateNotification(
-            if (forCommand) "Active • Listening for your command..."
-            else "Standby • Say \"Hey\" or \"Buddy\""
+            if (forCommand) { ZenithLiveAgentBus.setHudText("Sun raha hoon..."); "Active • Listening for your command..." }
+            else { ZenithLiveAgentBus.setHudText(""); "Standby • Say \"Hey Pablo\" or \"Hey\"" }
         )
 
         try {
@@ -200,8 +220,8 @@ class ZenithWakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, !forCommand)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 if (forCommand) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
                 }
             }
             sr.startListening(intent)
@@ -214,19 +234,20 @@ class ZenithWakeWordService : Service() {
         releaseRecognizer()
         mainHandler.removeCallbacks(restartRunnable)
         state = AgentState.SPEAKING
+        _liveVisualState.value = "SPEAKING"
         consecutiveCommandTimeouts = 0
-        updateNotification("Activated • Yes sir, hukum karein...")
+        updateNotification("Activated • Ji sir, main haazir hoon!")
 
         val app = applicationContext as? ZenithApplication ?: return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
             app.container.voiceOutputManager.speak(
-                rawText = "Yes sir.",
+                rawText = WAKE_GREETINGS.random(),
                 settings = settings,
                 onDone = {
                     if (!isStopping && !isPausedForActiveMic) {
                         state = AgentState.COMMAND_LISTEN
-                        scheduleRestart(250L)
+                        scheduleRestart(160L)
                     }
                 }
             )
@@ -241,10 +262,11 @@ class ZenithWakeWordService : Service() {
         val sleepKeywords = listOf("stop listening", "bas karo", "band karo", "go to sleep", "sleep mode", "shukriya zenith", "bye zenith")
         if (sleepKeywords.any { lower.contains(it) }) {
             state = AgentState.SPEAKING
+        _liveVisualState.value = "SPEAKING"
             val app = applicationContext as? ZenithApplication ?: return
             serviceScope.launch {
                 val settings = app.container.settingsRepository.settingsFlow.first()
-                app.container.voiceOutputManager.speak("Theek hai sir.", settings) {
+                app.container.voiceOutputManager.speak("Theek hai boss, jab zaroorat ho awaz de dena!", settings) {
                     if (!isStopping && !isPausedForActiveMic) {
                         state = AgentState.WAKE_WORD
                         scheduleRestart(600L)
@@ -254,13 +276,38 @@ class ZenithWakeWordService : Service() {
             return
         }
 
+        ZenithLiveAgentBus.setHudText("Heard: \"${commandText.take(32)}\"")
+        val fast = OfflineFastLaneRouter.tryHandle(this, commandText)
+        if (fast.handled) {
+            state = AgentState.SPEAKING
+            _liveVisualState.value = "SPEAKING"
+            ZenithLiveAgentBus.setHudText(fast.reply)
+            updateNotification("Fast: ${fast.reply.take(45)}")
+            val fastApp = applicationContext as? ZenithApplication ?: return
+            serviceScope.launch {
+                val cfg = fastApp.container.settingsRepository.settingsFlow.first()
+                fastApp.container.voiceOutputManager.speak(
+                    rawText = fast.reply,
+                    settings = cfg,
+                    onDone = {
+                        if (!isStopping && !isPausedForActiveMic) {
+                            state = if (cfg.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
+                            scheduleRestart(180L)
+                        }
+                    }
+                )
+            }
+            return
+        }
+
         state = AgentState.THINKING
+        _liveVisualState.value = "THINKING"
         updateNotification("Heard: \"${commandText.take(45)}\"")
 
         val app = applicationContext as? ZenithApplication ?: return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[HANDS-FREE LIVE AGENT: User is currently controlling their phone by voice. ALWAYS call see_screen to read the full visible app (all WhatsApp chats, unread counts, YouTube videos, buttons) before answering or tapping. Use tap_id(id) to open any chat/video/button, type_into_focused_field(text, submit=true) to type/send, swipe_screen(DOWN/UP) to scroll, and list_active_notifications for unread alerts. Execute actions immediately without asking permission unless destructive. Reply in 1 short natural spoken sentence (max 15 words), no markdown.] $commandText"
+            val voicePrompt = "[ZENITH VIP PERSONAL ASSISTANT PERSONA & RULES: 1) PERSONALITY: You are ZENITH (nickname Pablo) — the user loyal, warm, charismatic VIP best-friend AI assistant like JARVIS with desi charm. Talk in natural, lively Roman Urdu/Urdu/English matching the user vibe, add light witty humor where it fits naturally, never sound robotic. 2) STRUCTURED SCREEN BLUEPRINT RULES (UNIVERSAL FOR ALL APPS): see_screen gives you TOP BAR, MAIN SCREEN, and BOTTOM BAR with exact [ROLE | position] tags. - OPENING CHATS / ITEMS: NEVER tap [AVATAR/PROFILE-PIC | left] when user says open chat/video/item — ALWAYS tap the [TEXT/ROW | center] or [TEXT | center] item! Only tap [AVATAR/PROFILE-PIC | left] if user explicitly asks to open profile or photo. - MENUS & ICONS: For three dots / menu, tap [3-DOT MENU | top-right]. Inside any popup/dialog, use [ICON BUTTON | left/right] positions carefully (e.g. message icon on left vs info icon on right). 3) SHARP EXECUTION: Separate exact message payload from filler words. Obey negative constraints strictly (if user says send mat karna / sirf type karo, MUST pass submit=false). Chain tools fast without asking unnecessary permission. 4) CRISP SPOKEN REPLY: 1-2 short warm sentences (max 18 words), no markdown, never parrot raw instructions.] $commandText"
 
             val prevFilter = app.container.toolRegistry.activeAllowedToolNames
             app.container.toolRegistry.activeAllowedToolNames = HANDS_FREE_TOOL_ALLOWLIST
@@ -279,6 +326,9 @@ class ZenithWakeWordService : Service() {
             )
 
             state = AgentState.SPEAKING
+        _liveVisualState.value = "SPEAKING"
+            ZenithLiveAgentBus.finishProgress()
+            ZenithLiveAgentBus.setHudText(replyText.take(46))
             updateNotification("Reply: ${replyText.take(48)}")
 
             app.container.voiceOutputManager.speak(
@@ -288,7 +338,7 @@ class ZenithWakeWordService : Service() {
                     if (!isStopping && !isPausedForActiveMic) {
                         // Continuous automation: immediately listen for next command even inside YouTube/other apps!
                         state = if (settings.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
-                        scheduleRestart(300L)
+                        scheduleRestart(180L)
                     }
                 }
             )
@@ -354,37 +404,41 @@ class ZenithWakeWordService : Service() {
         releaseRecognizer()
         serviceScope.cancel()
         _isRunning.value = false
+        _liveVisualState.value = "IDLE"
         super.onDestroy()
     }
 
     companion object {
+        private val WAKE_GREETINGS = listOf(
+            "Ji sir, main haazir hoon!",
+            "Ji boss, hukum karein!",
+            "Haazir hoon sir, kya scene hai?",
+            "Bolen boss, full ready hoon!",
+            "Ji sir, farmayein kya karna hai?"
+        )
+
         private val HANDS_FREE_TOOL_ALLOWLIST = setOf(
             "see_screen",
             "tap_id",
-            "click_screen_element",
-            "tap_coordinates",
             "swipe_screen",
-            "scroll_screen",
             "type_into_focused_field",
             "wait_seconds",
             "perform_global_action",
             "open_android_app",
-            "list_installed_apps",
             "list_active_notifications",
-            "dismiss_notification",
             "get_device_status",
             "set_volume",
             "set_flashlight",
             "set_brightness",
             "set_dnd_mode",
-            "set_battery_saver",
             "set_alarm",
             "set_timer",
-            "open_device_settings",
             "search_contacts",
             "dial_phone_number",
             "draft_sms",
             "draft_whatsapp_message",
+            "web_search",
+            "read_webpage",
             "save_memory",
             "search_memory"
         )
@@ -394,6 +448,10 @@ class ZenithWakeWordService : Service() {
         private const val ACTION_STOP = "com.zenith.assistant.STOP_WAKE_WORD"
         private const val ACTION_PAUSE_MIC = "com.zenith.assistant.PAUSE_WAKE_MIC"
         private const val ACTION_RESUME_MIC = "com.zenith.assistant.RESUME_WAKE_MIC"
+        private const val ACTION_INSTANT_LISTEN = "com.zenith.assistant.INSTANT_LISTEN"
+
+        private val _liveVisualState = MutableStateFlow("IDLE")
+        val liveVisualState: StateFlow<String> = _liveVisualState.asStateFlow()
 
         @Volatile
         private var isPausedForActiveMic = false
@@ -410,6 +468,22 @@ class ZenithWakeWordService : Service() {
             }
             val intent = Intent(context, ZenithWakeWordService::class.java)
             ContextCompat.startForegroundService(context, intent)
+            return true
+        }
+
+
+        fun triggerInstantListen(context: Context): Boolean {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                return false
+            }
+            val intent = Intent(context, ZenithWakeWordService::class.java).apply {
+                action = ACTION_INSTANT_LISTEN
+            }
+            if (_isRunning.value) {
+                runCatching { context.startService(intent) }
+            } else {
+                ContextCompat.startForegroundService(context, intent)
+            }
             return true
         }
 

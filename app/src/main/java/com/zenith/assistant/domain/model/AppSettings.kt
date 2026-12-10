@@ -46,5 +46,6 @@ data class AppSettings(
     val elevenLabsEnabled: Boolean = false,
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = "",
-    val elevenLabsModelId: String = "eleven_multilingual_v2"
+    val elevenLabsModelId: String = "eleven_multilingual_v2",
+    val floatingBubbleEnabled: Boolean = true
 )

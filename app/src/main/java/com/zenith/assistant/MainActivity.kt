@@ -1,6 +1,11 @@
 package com.zenith.assistant
 
 import android.os.Bundle
+import android.provider.Settings
+import androidx.lifecycle.lifecycleScope
+import com.zenith.assistant.overlay.ZenithFloatingBubbleService
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,7 +18,14 @@ import com.zenith.assistant.viewmodel.ZenithViewModelFactory
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+                super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            val app = application as? ZenithApplication ?: return@launch
+            val cfg = app.container.settingsRepository.settingsFlow.first()
+            if (cfg.floatingBubbleEnabled && Settings.canDrawOverlays(this@MainActivity)) {
+                ZenithFloatingBubbleService.start(this@MainActivity)
+            }
+        }
         enableEdgeToEdge()
 
         val container = (application as ZenithApplication).container

@@ -7,6 +7,7 @@ import com.zenith.assistant.routines.RoutineRepository
 import com.zenith.assistant.routines.ZenithRoutine
 import com.zenith.assistant.voice.WakeWordController
 import com.zenith.assistant.voice.ZenithVoiceOutputManager
+import com.zenith.assistant.overlay.ZenithFloatingBubbleService
 import com.zenith.assistant.voice.ZenithWakeWordService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,7 @@ data class RoutinesHubUiState(
     val routines: List<ZenithRoutine> = emptyList(),
     val wakeWordEnabled: Boolean = false,
     val wakeWordRunning: Boolean = false,
+    val floatingBubbleRunning: Boolean = false,
     val continuousVoiceMode: Boolean = true,
     val elevenLabsEnabled: Boolean = false,
     val elevenLabsApiKey: String = "",
@@ -52,6 +54,7 @@ class RoutinesViewModel(
                         routines = list,
                         wakeWordEnabled = settings.wakeWordEnabled,
                         wakeWordRunning = running,
+                        floatingBubbleRunning = ZenithFloatingBubbleService.isRunning.value,
                         continuousVoiceMode = settings.continuousVoiceMode,
                         elevenLabsEnabled = settings.elevenLabsEnabled,
                         elevenLabsApiKey = settings.elevenLabsApiKey,
@@ -59,6 +62,19 @@ class RoutinesViewModel(
                         elevenLabsModelId = settings.elevenLabsModelId
                     )
                 }
+            }
+        }
+    }
+
+
+    fun setFloatingBubblePref(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateSettings { it.copy(floatingBubbleEnabled = enabled) }
+            _uiState.update {
+                it.copy(
+                    floatingBubbleRunning = ZenithFloatingBubbleService.isRunning.value,
+                    statusBanner = if (enabled) "Floating Galaxy Bubble ACTIVE." else "Floating Galaxy Bubble closed."
+                )
             }
         }
     }

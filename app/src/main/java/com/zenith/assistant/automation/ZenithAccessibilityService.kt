@@ -58,61 +58,168 @@ class ZenithAccessibilityService : AccessibilityService() {
 
     private val indexedBounds = ConcurrentHashMap<Int, Rect>()
 
-    fun seeScreenNumbered(maxItems: Int = 250): Pair<AutomationActionResult, JSONObject> {
+    fun seeScreenNumbered(maxItems: Int = 110): Pair<AutomationActionResult, JSONObject> {
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window available to read.") to JSONObject()
 
         indexedBounds.clear()
-        val lines = mutableListOf<String>()
-        val seenKeys = HashSet<String>()
-        val rect = Rect()
+        val dm = resources.displayMetrics
+        val screenW = dm.widthPixels.coerceAtLeast(1)
+        val screenH = dm.heightPixels.coerceAtLeast(1)
+        val density = dm.density.coerceAtLeast(1f)
         val pkg = root.packageName?.toString().orEmpty()
 
+        data class UiEntry(
+            val zone: String,
+            val pos: String,
+            val role: String,
+            val label: String,
+            val rect: Rect,
+            val sortY: Int,
+            val sortX: Int
+        )
+
+        val rawEntries = mutableListOf<UiEntry>()
+        val seenKeys = HashSet<String>()
+        val rect = Rect()
+
+        fun cleanResourceHint(resId: String?): String {
+            if (resId.isNullOrBlank()) return ""
+            val shortName = resId.substringAfterLast('/').trim()
+            if (shortName.isEmpty()) return ""
+            return shortName.replace('_', ' ').replace('-', ' ').trim()
+        }
+
+        fun classifyRole(
+            node: AccessibilityNodeInfo,
+            label: String,
+            resHint: String,
+            r: Rect,
+            zone: String
+        ): String {
+            val combined = "$label $resHint".lowercase()
+            val cls = node.className?.toString()?.lowercase().orEmpty()
+            val isImg = cls.contains("imageview") || cls.contains("imagebutton")
+            val wDp = r.width() / density
+            val hDp = r.height() / density
+            val isSquareSmall = wDp in 26f..96f && hDp in 26f..96f && kotlin.math.abs(wDp - hDp) <= 18f
+            val onFarLeft = r.centerX() < (screenW * 0.22f)
+
+            return when {
+                node.isEditable -> "INPUT BOX"
+                combined.contains("more options") || combined.contains("overflow") || combined.contains("three dot") -> "3-DOT MENU"
+                combined.contains("contact photo") || combined.contains("profile pic") || combined.contains("avatar") ||
+                    combined.contains("profile photo") || (zone == "MAIN" && isImg && isSquareSmall && onFarLeft) -> "AVATAR/PROFILE-PIC"
+                isImg -> "ICON BUTTON"
+                cls.contains("button") -> "BUTTON"
+                node.isClickable -> "TEXT/ROW"
+                else -> "TEXT"
+            }
+        }
+
         fun walk(node: AccessibilityNodeInfo?) {
-            if (node == null || lines.size >= maxItems) return
+            if (node == null || rawEntries.size >= maxItems) return
             if (node.isVisibleToUser) {
                 val text = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val resHint = cleanResourceHint(node.viewIdResourceName)
+                val cls = node.className?.toString()?.lowercase().orEmpty()
+                val isInteractiveIcon = (node.isClickable || cls.contains("imagebutton") || cls.contains("imageview")) && resHint.isNotEmpty()
+
                 val label = when {
                     text.isNotEmpty() && desc.isNotEmpty() && !desc.equals(text, ignoreCase = true) -> "$text ($desc)"
                     text.isNotEmpty() -> text
                     desc.isNotEmpty() -> desc
-                    node.isEditable -> "[Text Input Box]"
+                    node.isEditable -> "Text Input Box"
+                    isInteractiveIcon -> resHint
                     else -> ""
                 }
+
                 if (label.isNotEmpty()) {
                     node.getBoundsInScreen(rect)
-                    if (!rect.isEmpty && rect.width() > 4 && rect.height() > 4) {
-                        val dedupKey = "${label.take(60)}@${rect.centerX() / 20},${rect.centerY() / 20}"
-                        if (seenKeys.add(dedupKey)) {
-                            val id = lines.size + 1
-                            indexedBounds[id] = Rect(rect)
-                            val tag = when {
-                                node.isEditable -> " [INPUT]"
-                                node.isClickable -> " [TAP]"
-                                else -> ""
+                    if (!rect.isEmpty && rect.width() > 6 && rect.height() > 6) {
+                        val cx = rect.centerX()
+                        val cy = rect.centerY()
+                        val zone = when {
+                            cy < screenH * 0.13f -> "TOP"
+                            cy > screenH * 0.87f -> "BOTTOM"
+                            else -> "MAIN"
+                        }
+                        val hPos = when {
+                            cx < screenW * 0.26f -> "left"
+                            cx > screenW * 0.74f -> "right"
+                            else -> "center"
+                        }
+                        val posTag = when (zone) {
+                            "TOP" -> "top-$hPos"
+                            "BOTTOM" -> "bottom-$hPos"
+                            else -> hPos
+                        }
+                        val role = classifyRole(node, label, resHint, rect, zone)
+
+                        // Skip decorative non-clickable text-less icons unless they have a clear role
+                        val useful = text.isNotEmpty() || desc.isNotEmpty() || node.isEditable || node.isClickable || role == "3-DOT MENU" || role == "AVATAR/PROFILE-PIC"
+                        if (useful) {
+                            val dedupKey = "$role|${label.take(50)}@${cx / 24},${cy / 24}"
+                            if (seenKeys.add(dedupKey)) {
+                                rawEntries.add(
+                                    UiEntry(
+                                        zone = zone,
+                                        pos = posTag,
+                                        role = role,
+                                        label = label.take(110),
+                                        rect = Rect(rect),
+                                        sortY = cy / 20,
+                                        sortX = cx
+                                    )
+                                )
                             }
-                            lines.add("[$id] ${label.take(120)}$tag")
                         }
                     }
                 }
             }
             for (i in 0 until node.childCount) {
-                if (lines.size >= maxItems) break
+                if (rawEntries.size >= maxItems) break
                 walk(node.getChild(i))
             }
         }
 
         walk(root)
 
+        // Sort visually top-to-bottom, left-to-right inside each zone
+        val topItems = rawEntries.filter { it.zone == "TOP" }.sortedWith(compareBy({ it.sortY }, { it.sortX }))
+        val mainItems = rawEntries.filter { it.zone == "MAIN" }.sortedWith(compareBy({ it.sortY }, { it.sortX }))
+        val bottomItems = rawEntries.filter { it.zone == "BOTTOM" }.sortedWith(compareBy({ it.sortY }, { it.sortX }))
+
+        val sb = StringBuilder()
+        var nextId = 1
+
+        fun appendSection(title: String, items: List<UiEntry>) {
+            if (items.isEmpty()) return
+            sb.append("=== ").append(title).append(" ===\n")
+            for (item in items) {
+                val id = nextId++
+                indexedBounds[id] = item.rect
+                sb.append("[").append(id).append("] ")
+                    .append(item.label)
+                    .append(" [").append(item.role).append(" | ").append(item.pos).append("]\n")
+            }
+        }
+
+        sb.append("ACTIVE APP: ").append(pkg).append("\n")
+        appendSection("TOP BAR", topItems)
+        appendSection("MAIN SCREEN", mainItems)
+        appendSection("BOTTOM BAR", bottomItems)
+
+        val total = nextId - 1
         val payload = JSONObject().apply {
             put("appPackage", pkg)
-            put("elementCount", lines.size)
-            put("screenMap", lines.joinToString("\n"))
+            put("elementCount", total)
+            put("screenMap", sb.toString().trimEnd())
         }
         return AutomationActionResult(
             true,
-            message = "Read full screen ($pkg): ${lines.size} numbered elements ready for tap_id."
+            message = "Structured screen blueprint ready ($pkg): $total elements organized by TOP/MAIN/BOTTOM zones with exact positions and roles."
         ) to payload
     }
 
@@ -166,7 +273,7 @@ class ZenithAccessibilityService : AccessibilityService() {
             moveTo(startX, startY)
             lineTo(endX, endY)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 340L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 240L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         val dispatched = dispatchGesture(gesture, null, null)
         return if (dispatched) {
@@ -189,7 +296,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         val safeY = y.coerceIn(1f, (dm.heightPixels - 1).toFloat())
 
         val path = Path().apply { moveTo(safeX, safeY) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         val ok = dispatchGesture(gesture, null, null)
         return if (ok) {

@@ -1,5 +1,7 @@
 package com.zenith.assistant.data
 
+import com.zenith.assistant.web.ZenithLiveAgentBus
+
 import com.zenith.assistant.ai.AIProvider
 import com.zenith.assistant.ai.AIRequest
 import com.zenith.assistant.brain.ZenithBrainCore
@@ -93,6 +95,22 @@ class ChatRepository(
     }
 
     suspend fun sendMessage(text: String, settings: AppSettings): Result<SendMessageOutcome> {
+        val searchModeOn = ZenithLiveAgentBus.searchModeEnabled.value
+        val deepThinkOn = ZenithLiveAgentBus.deepThinkEnabled.value
+        if (searchModeOn || deepThinkOn) {
+            val lbl = when {
+                searchModeOn && deepThinkOn -> "Deep Web Research"
+                searchModeOn -> "Live Web Search"
+                else -> "Deep Thinking"
+            }
+            ZenithLiveAgentBus.startProgress(lbl, if (searchModeOn) "Searching live web..." else "Deep thinking in progress...")
+        }
+        val text = buildString {
+            if (searchModeOn) append("[LIVE WEB SEARCH MODE ON: MUST call web_search (and read_webpage if needed) to grab live info across websites, then provide a clean summary with source names.] ")
+            if (deepThinkOn) append("[DEEP THINKING MODE ON: Reason deeply step-by-step, check edge cases, and deliver a sharp, thorough response.] ")
+            append(text)
+        }
+
         val cleaned = text.trim()
         if (cleaned.isEmpty()) {
             return Result.failure(IllegalArgumentException("Message cannot be empty."))

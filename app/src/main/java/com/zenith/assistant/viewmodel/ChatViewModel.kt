@@ -1,5 +1,7 @@
 package com.zenith.assistant.viewmodel
 
+import com.zenith.assistant.web.ZenithLiveAgentBus
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zenith.assistant.data.ChatRepository

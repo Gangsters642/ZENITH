@@ -8,6 +8,7 @@ import com.zenith.assistant.automation.DeviceControlGateway
 import com.zenith.assistant.automation.DirectCommsGateway
 import com.zenith.assistant.routines.RoutineGateway
 import com.zenith.assistant.voice.WakeWordGateway
+import com.zenith.assistant.web.ZenithWebSearchEngine
 import com.zenith.assistant.automation.GlobalActionType
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
@@ -47,6 +48,7 @@ object ZenithAppToolsRegistrar {
         routineGateway: RoutineGateway? = null,
         wakeWordGateway: WakeWordGateway? = null,
         directCommsGateway: DirectCommsGateway? = null,
+        webSearchEngine: ZenithWebSearchEngine? = null,
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
@@ -73,6 +75,7 @@ object ZenithAppToolsRegistrar {
             registerDeviceControlTools(registry, deviceControl)
         }
         registerPhase5Tools(registry, routineGateway, wakeWordGateway, directCommsGateway)
+        if (webSearchEngine != null) { registerWebSearchTools(registry, webSearchEngine) }
         if (enableNavigationTool) {
             registerNavigationTools(registry)
         }
@@ -1505,6 +1508,45 @@ object ZenithAppToolsRegistrar {
                 )
             )
         }
+    }
+
+
+    private fun registerWebSearchTools(
+        registry: ZenithToolRegistry,
+        web: ZenithWebSearchEngine
+    ) {
+        registry.register(
+            RegisteredTool(
+                name = "web_search",
+                parametersSchemaJson = """{"type":"object","properties":{"query":{"type":"string"},"maxResults":{"type":"integer","minimum":3,"maximum":15}},"required":["query"]}""",
+                purpose = "Search the entire live open web (global websites, live news, weather, cricket scores, rates, Wikipedia) and return top results with URLs and snippets.",
+                inputSchema = """{"query":"string","maxResults":10}""",
+                handler = { args, _ ->
+                    val data = web.searchOpenWeb(args.optString("query"), args.optInt("maxResults", 10))
+                    val count = data.optInt("resultCount", 0)
+                    ToolExecutionResult("web_search", ToolExecutionStatus.COMPLETED, "Found $count live web results.", data.toString())
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "read_webpage",
+                parametersSchemaJson = """{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}""",
+                purpose = "Fetch and read clean text content from any website URL returned by web_search for deeper details.",
+                inputSchema = """{"url":"https://..."}""",
+                handler = { args, _ ->
+                    val data = web.readWebpage(args.optString("url"))
+                    val ok = data.optBoolean("success", false)
+                    ToolExecutionResult(
+                        "read_webpage",
+                        if (ok) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED,
+                        if (ok) "Read webpage content from ${data.optString("domain")}." else "Could not read webpage.",
+                        data.toString()
+                    )
+                }
+            )
+        )
     }
 
     private fun registerNavigationTools(registry: ZenithToolRegistry) {

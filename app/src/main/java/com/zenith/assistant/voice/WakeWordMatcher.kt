@@ -2,6 +2,13 @@ package com.zenith.assistant.voice
 
 object WakeWordMatcher {
     private val phrasePatterns = listOf(
+        "hey pablo",
+        "hay pablo",
+        "hi pablo",
+        "hai pablo",
+        "ok pablo",
+        "hello pablo",
+        "hey pablu",
         "hey zenith",
         "hay zenith",
         "hi zenith",
@@ -16,16 +23,18 @@ object WakeWordMatcher {
         "hey yar",
         "hay yaar",
         "hay yar",
+        "ہائے پبلو",
         "ہائے زینیت",
         "ہائے زینت",
         "ہائے بڈی"
     )
 
     private val singleWordTokens = setOf(
+        "pablo", "pablu", "pablow", "pabloo",
         "hey", "hay", "heyy", "haye", "hai",
         "buddy", "badi", "baddy", "body",
         "zenith", "zineth", "zenit", "zenet", "senit", "zenat",
-        "زینیت", "زینت", "بڈی", "ہائے"
+        "پبلو", "زینیت", "زینت", "بڈی", "ہائے"
     )
 
     fun matches(transcript: String): Boolean {
@@ -36,10 +45,6 @@ object WakeWordMatcher {
         return words.any { it in singleWordTokens }
     }
 
-    /**
-     * If user says "Hey buddy WhatsApp kholo" in one breath, returns "WhatsApp kholo".
-     * If user only says "Hey" or "Hey Zenith", returns "".
-     */
     fun extractTrailingCommand(transcript: String): String {
         var cleaned = normalize(transcript)
         for (phrase in phrasePatterns.sortedByDescending { it.length }) {

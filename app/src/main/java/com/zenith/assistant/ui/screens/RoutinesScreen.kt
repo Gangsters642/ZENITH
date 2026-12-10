@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zenith.assistant.ui.components.GlassCard
+import com.zenith.assistant.overlay.ZenithFloatingBubbleService
 import com.zenith.assistant.viewmodel.RoutinesViewModel
 
 private val Phase5Green = Color(0xFF1EE6A8)
@@ -218,6 +219,45 @@ fun RoutinesScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Allow Display Over Other Apps") }
+                }
+            }
+
+
+            // Floating Galaxy Orb Bubble Toggle
+            val bubbleRunning by ZenithFloatingBubbleService.isRunning.collectAsStateWithLifecycle()
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Floating Galaxy Bubble", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (bubbleRunning) "ACTIVE • Drag anywhere, drag to bottom X to close, tap to speak."
+                            else "OFF • Shows animated galaxy orb over all apps for 1-tap voice control.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (bubbleRunning) Phase5Green else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = bubbleRunning,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                if (!Settings.canDrawOverlays(context)) {
+                                    val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(i)
+                                } else {
+                                    ZenithFloatingBubbleService.start(context)
+                                    viewModel.setFloatingBubblePref(true)
+                                }
+                            } else {
+                                ZenithFloatingBubbleService.stop(context)
+                                viewModel.setFloatingBubblePref(false)
+                            }
+                        }
+                    )
                 }
             }
 

@@ -43,6 +43,7 @@ class SettingsRepository(private val context: Context) {
         val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
         val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val ELEVENLABS_MODEL_ID = stringPreferencesKey("elevenlabs_model_id")
+        val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.zenithDataStore.data
@@ -77,6 +78,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ELEVENLABS_API_KEY] = updated.elevenLabsApiKey.trim()
             prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId.trim()
             prefs[Keys.ELEVENLABS_MODEL_ID] = updated.elevenLabsModelId.trim().ifEmpty { "eleven_multilingual_v2" }
+            prefs[Keys.FLOATING_BUBBLE_ENABLED] = updated.floatingBubbleEnabled
         }
     }
 
@@ -109,7 +111,8 @@ class SettingsRepository(private val context: Context) {
             elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
             elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY] ?: "",
             elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "",
-            elevenLabsModelId = prefs[Keys.ELEVENLABS_MODEL_ID] ?: "eleven_multilingual_v2"
+            elevenLabsModelId = prefs[Keys.ELEVENLABS_MODEL_ID] ?: "eleven_multilingual_v2",
+            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true
         )
     }
 }
