@@ -45,6 +45,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -509,6 +512,100 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            
+            // VOICE INTEGRATION (ELEVENLABS) — Right beside API Gateway
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                var elEnabled by remember(state.settings.elevenLabsEnabled) { mutableStateOf(state.settings.elevenLabsEnabled) }
+                var elKey by remember(state.settings.elevenLabsApiKey) { mutableStateOf(state.settings.elevenLabsApiKey) }
+                var elVoiceId by remember(state.settings.elevenLabsVoiceId) { mutableStateOf(state.settings.elevenLabsVoiceId) }
+                var elModel by remember(state.settings.elevenLabsModelId) { mutableStateOf(state.settings.elevenLabsModelId) }
+                var elStatus by remember { mutableStateOf<String?>(null) }
+                var elTesting by remember { mutableStateOf(false) }
+
+                Text("VOICE INTEGRATION (ELEVENLABS)", style = MaterialTheme.typography.labelMedium, color = primary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Enable ElevenLabs Voice", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (elEnabled && elKey.isNotBlank() && elVoiceId.isNotBlank())
+                                "ACTIVE • Voice Screen + Wake-Word dono par ElevenLabs chalega."
+                            else
+                                "API Key aur Voice ID daal kar Test karein — Android TTS fallback band rahega test par.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Switch(
+                        checked = elEnabled,
+                        onCheckedChange = { checked ->
+                            elEnabled = checked
+                            viewModel.saveElevenLabsSettings(checked, elKey, elVoiceId, elModel)
+                            elStatus = if (checked) "ElevenLabs ENABLED." else "ElevenLabs OFF (Android TTS active)."
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = elKey,
+                    onValueChange = { elKey = it },
+                    label = { Text("ElevenLabs API Key (sk_...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = elVoiceId,
+                    onValueChange = { elVoiceId = it },
+                    label = { Text("Voice ID (e.g. JBFqnCBsd6RMkjVDRZzb)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = elModel,
+                    onValueChange = { elModel = it },
+                    label = { Text("Model ID (eleven_multilingual_v2)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (elStatus != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = elStatus.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = primary
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            elEnabled = true
+                            viewModel.saveElevenLabsSettings(true, elKey, elVoiceId, elModel)
+                            elStatus = "Saved & Enabled! Ab Test Voice dabayein."
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Save & Enable") }
+                    OutlinedButton(
+                        enabled = !elTesting,
+                        onClick = {
+                            elTesting = true
+                            elStatus = "ElevenLabs se audio mangwa raha hoon..."
+                            viewModel.testElevenLabsStrict(elKey, elVoiceId, elModel) { ok, msg ->
+                                elTesting = false
+                                elEnabled = ok || elEnabled
+                                elStatus = if (ok) "SUCCESS: $msg" else "FAILED: $msg"
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (elTesting) "Testing..." else "Test Voice") }
+                }
             }
 
             // 4. VOICE & TTS SECTION (Preserved)

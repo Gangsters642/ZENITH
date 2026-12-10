@@ -47,14 +47,14 @@ class ZenithAccessibilityService : AccessibilityService() {
         else AutomationActionResult(false, message = "Android rejected global action: ${action.label}.")
     }
 
-    fun readVisibleScreenText(maxElements: Int = 50): List<String> {
+    fun readVisibleScreenText(maxElements: Int = 120): List<String> {
         val root = rootInActiveWindow ?: return emptyList()
         val lines = mutableListOf<String>()
         collectText(root, lines, maxElements)
         return lines.distinct()
     }
 
-    fun inspectActiveScreen(maxElements: Int = 55): Pair<AutomationActionResult, JSONArray> {
+    fun inspectActiveScreen(maxElements: Int = 160): Pair<AutomationActionResult, JSONArray> {
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window available to inspect.") to JSONArray()
 
@@ -137,10 +137,21 @@ class ZenithAccessibilityService : AccessibilityService() {
             return AutomationActionResult(false, message = "Target element text cannot be empty.")
         }
 
-        val targetNode = findNodeByTextOrDesc(root, cleaned)
+        val targetNode = findBestNodeByTextOrDesc(root, cleaned)
             ?: return AutomationActionResult(false, message = "No visible element matching \"$cleaned\" found on screen.")
 
-        // 1. Try standard Accessibility click on node or clickable parent
+        val rect = Rect()
+        targetNode.getBoundsInScreen(rect)
+
+        // 1. Prefer real touch gesture tap on the visible bounds (works reliably on WhatsApp chat rows & YouTube cards)
+        if (!rect.isEmpty && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val tapRes = performTapCoordinates(rect.exactCenterX(), rect.exactCenterY())
+            if (tapRes.success) {
+                return AutomationActionResult(true, message = "Tapped \"$cleaned\" at (${rect.centerX()}, ${rect.centerY()}).")
+            }
+        }
+
+        // 2. Fallback: Accessibility ACTION_CLICK on clickable ancestor
         var clickable: AccessibilityNodeInfo? = targetNode
         while (clickable != null && !clickable.isClickable) {
             clickable = clickable.parent
@@ -148,17 +159,30 @@ class ZenithAccessibilityService : AccessibilityService() {
         if (clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
             return AutomationActionResult(true, message = "Clicked \"$cleaned\".")
         }
+        return AutomationActionResult(false, message = "Found \"$cleaned\" but could not tap it.")
+    }
 
-        // 2. Universal fallback: real touch gesture tap on the element's exact screen coordinates
-        val rect = Rect()
-        targetNode.getBoundsInScreen(rect)
-        if (!rect.isEmpty) {
-            val tapRes = performTapCoordinates(rect.exactCenterX(), rect.exactCenterY())
-            if (tapRes.success) {
-                return AutomationActionResult(true, message = "Tapped \"$cleaned\" at (${rect.centerX()}, ${rect.centerY()}).")
+    private fun findBestNodeByTextOrDesc(root: AccessibilityNodeInfo, query: String): AccessibilityNodeInfo? {
+        var partialMatch: AccessibilityNodeInfo? = null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (node.isVisibleToUser) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (text.equals(query, ignoreCase = true) || desc.equals(query, ignoreCase = true)) {
+                    return node
+                }
+                if (partialMatch == null && (text.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true))) {
+                    partialMatch = node
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
             }
         }
-        return AutomationActionResult(false, message = "Found \"$cleaned\" but could not tap it.")
+        return partialMatch
     }
 
     fun scrollScreen(forward: Boolean = true): AutomationActionResult {

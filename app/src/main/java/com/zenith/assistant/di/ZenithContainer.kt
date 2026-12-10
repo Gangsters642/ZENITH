@@ -1,6 +1,8 @@
 package com.zenith.assistant.di
 
 import android.content.Context
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import com.zenith.assistant.ai.AIGatewayManager
 import com.zenith.assistant.automation.AutomationManager
 import com.zenith.assistant.automation.DeviceControlManager
@@ -70,6 +72,19 @@ class ZenithContainer(appContext: Context) {
     )
 
     init {
+
+        textToSpeechManager.elevenLabsSpeakDelegate = { spokenText ->
+            val current = runBlocking { settingsRepository.settingsFlow.first() }
+            if (current.elevenLabsEnabled && current.elevenLabsApiKey.isNotBlank() && current.elevenLabsVoiceId.isNotBlank()) {
+                voiceOutputManager.speak(spokenText, current)
+                true
+            } else {
+                false
+            }
+        }
+        textToSpeechManager.elevenLabsStopDelegate = {
+            voiceOutputManager.stop()
+        }
         ZenithAppToolsRegistrar.registerAll(
             registry = toolRegistry,
             memoryManager = memoryManager,

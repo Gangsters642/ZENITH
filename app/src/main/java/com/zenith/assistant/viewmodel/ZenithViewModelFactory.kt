@@ -42,7 +42,7 @@ class ZenithViewModelFactory(
                     container.providerRepository,
                     container.aiGatewayManager,
                     container.textToSpeechManager
-                ) as T
+                , container.voiceOutputManager) as T
             modelClass.isAssignableFrom(UpdateViewModel::class.java) ->
                 UpdateViewModel(
                     container.appContext,

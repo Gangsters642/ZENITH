@@ -10,6 +10,9 @@ import java.util.Locale
 import java.util.UUID
 
 class TextToSpeechManager(appContext: Context) : TextToSpeech.OnInitListener {
+    var elevenLabsSpeakDelegate: ((String) -> Boolean)? = null
+    var elevenLabsStopDelegate: (() -> Unit)? = null
+
 
     private var tts: TextToSpeech? = TextToSpeech(appContext.applicationContext, this)
     private var isInitialized = false
@@ -48,6 +51,8 @@ class TextToSpeechManager(appContext: Context) : TextToSpeech.OnInitListener {
     }
 
     fun speak(text: String, languageTag: String, speechRate: Float) {
+        if (elevenLabsSpeakDelegate?.invoke(text) == true) return
+
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
         if (!isInitialized) {
@@ -69,6 +74,8 @@ class TextToSpeechManager(appContext: Context) : TextToSpeech.OnInitListener {
     }
 
     fun stop() {
+        elevenLabsStopDelegate?.invoke()
+
         tts?.stop()
         _isSpeaking.value = false
     }

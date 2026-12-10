@@ -35,18 +35,47 @@ class ZenithVoiceOutputManager(private val appContext: Context) {
             if (ttsReady) {
                 androidTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        fireDoneOnMain()
-                    }
+                    override fun onDone(utteranceId: String?) { fireDoneOnMain() }
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        fireDoneOnMain()
-                    }
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        fireDoneOnMain()
-                    }
+                    override fun onError(utteranceId: String?) { fireDoneOnMain() }
+                    override fun onError(utteranceId: String?, errorCode: Int) { fireDoneOnMain() }
                 })
             }
+        }
+    }
+
+    /**
+     * Strict test: NEVER falls back to Android TTS.
+     * Either plays the exact ElevenLabs Voice ID audio or reports the exact API/MediaPlayer error.
+     */
+    fun testElevenLabsStrict(
+        apiKey: String,
+        voiceId: String,
+        modelId: String,
+        sampleText: String = "Assalam o Alaikum sir! Yeh aapki ElevenLabs voice hai, bilkul ready hai.",
+        onResult: (Boolean, String) -> Unit
+    ) {
+        stopInternal()
+        activeSpeakJob = scope.launch {
+            val res = elevenLabs.synthesizeToFile(
+                text = sampleText,
+                apiKey = apiKey,
+                voiceId = voiceId,
+                modelId = modelId
+            )
+            res.fold(
+                onSuccess = { audio ->
+                    val kb = (audio.sizeBytes / 1024L).coerceAtLeast(1L)
+                    playMp3(
+                        file = audio.file,
+                        onPlayError = { err -> onResult(false, "Audio play error: $err") },
+                        onPlayStarted = { onResult(true, "ElevenLabs Voice chal rahi hai! (${kb} KB MP3)") }
+                    )
+                },
+                onFailure = { err ->
+                    onResult(false, err.localizedMessage ?: "ElevenLabs connection failed.")
+                }
+            )
         }
     }
 
@@ -78,7 +107,15 @@ class ZenithVoiceOutputManager(private val appContext: Context) {
                     modelId = settings.elevenLabsModelId
                 )
                 res.fold(
-                    onSuccess = { mp3File -> playMp3(mp3File) },
+                    onSuccess = { audio ->
+                        playMp3(
+                            file = audio.file,
+                            onPlayError = { err ->
+                                onError?.invoke(err)
+                                speakWithAndroidTts(cleanText, settings)
+                            }
+                        )
+                    },
                     onFailure = { err ->
                         onError?.invoke(err.localizedMessage ?: "ElevenLabs error")
                         speakWithAndroidTts(cleanText, settings)
@@ -90,13 +127,17 @@ class ZenithVoiceOutputManager(private val appContext: Context) {
         }
     }
 
-    private fun playMp3(file: File) {
+    private fun playMp3(
+        file: File,
+        onPlayStarted: (() -> Unit)? = null,
+        onPlayError: ((String) -> Unit)? = null
+    ) {
         runCatching {
             releasePlayer()
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -105,8 +146,9 @@ class ZenithVoiceOutputManager(private val appContext: Context) {
                     releasePlayer()
                     fireDoneOnMain()
                 }
-                setOnErrorListener { _, _, _ ->
+                setOnErrorListener { _, what, extra ->
                     releasePlayer()
+                    onPlayError?.invoke("MediaPlayer error ($what/$extra)")
                     fireDoneOnMain()
                     true
                 }
@@ -114,8 +156,10 @@ class ZenithVoiceOutputManager(private val appContext: Context) {
                 start()
             }
             mediaPlayer = mp
-        }.onFailure {
+            onPlayStarted?.invoke()
+        }.onFailure { err ->
             releasePlayer()
+            onPlayError?.invoke(err.localizedMessage ?: "Playback failed")
             fireDoneOnMain()
         }
     }
@@ -131,9 +175,7 @@ class ZenithVoiceOutputManager(private val appContext: Context) {
             tts.setSpeechRate(settings.ttsSpeechRate.coerceIn(0.6f, 2.0f))
             val id = "zenith_${UUID.randomUUID()}"
             val queued = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
-            if (queued != TextToSpeech.SUCCESS) {
-                fireDoneOnMain()
-            }
+            if (queued != TextToSpeech.SUCCESS) fireDoneOnMain()
         }.onFailure {
             fireDoneOnMain()
         }
@@ -163,9 +205,7 @@ class ZenithVoiceOutputManager(private val appContext: Context) {
         runCatching { androidTts?.stop() }
     }
 
-    fun stop() {
-        stopInternal()
-    }
+    fun stop() { stopInternal() }
 
     fun shutdown() {
         stopInternal()

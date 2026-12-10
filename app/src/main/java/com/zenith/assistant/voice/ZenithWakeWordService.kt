@@ -260,7 +260,7 @@ class ZenithWakeWordService : Service() {
         val app = applicationContext as? ZenithApplication ?: return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[HANDS-FREE AGENT MODE: You have universal Android GUI tools (open_android_app, inspect_screen, swipe_screen, click_screen_element, tap_coordinates, type_into_focused_field, wait_seconds, perform_global_action). Use them in multi-step chains on ANY app (WhatsApp, YouTube, etc.) — call inspect_screen first if unsure what is on screen. NEVER say you cannot scroll or tap without trying swipe_screen or inspect_screen+tap_coordinates. After executing, reply in 1 very short natural spoken sentence (max 12 words), no markdown.] $commandText"
+            val voicePrompt = "[HANDS-FREE AGENT MODE: You have universal Android GUI tools (open_android_app, inspect_screen, swipe_screen, click_screen_element, tap_coordinates, type_into_focused_field, wait_seconds, perform_global_action). Use them in multi-step chains on ANY app (WhatsApp, YouTube, etc.) — call inspect_screen first if unsure what is on screen. For unread/new messages on WhatsApp or any app, ALWAYS call list_active_notifications AND inspect_screen (read ALL visible chats & unread count badges). To open any chat or button, use tap_coordinates(x, y) from inspect_screen or click_screen_element. NEVER stop after opening an app if the user asked a question about its chats or messages. After executing, reply in 1 very short natural spoken sentence (max 12 words), no markdown.] $commandText"
 
             val outcome = app.container.chatRepository.sendMessage(
                 text = voicePrompt,

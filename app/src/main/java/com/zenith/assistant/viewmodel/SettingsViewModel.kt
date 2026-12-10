@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.zenith.assistant.ai.AIGatewayManager
 import com.zenith.assistant.data.ProviderRepository
 import com.zenith.assistant.data.SettingsRepository
+import com.zenith.assistant.voice.ZenithVoiceOutputManager
 import com.zenith.assistant.domain.model.AppSettings
 import com.zenith.assistant.domain.model.BrainLanguage
 import com.zenith.assistant.domain.model.ResponseStyle
@@ -53,6 +54,8 @@ class SettingsViewModel(
     private val providerRepository: ProviderRepository,
     private val gatewayManager: AIGatewayManager,
     private val ttsManager: TextToSpeechManager
+,
+    private val voiceOutputManager: ZenithVoiceOutputManager? = null
 ) : ViewModel() {
 
     private val formState = MutableStateFlow(ProviderFormState())
@@ -332,5 +335,38 @@ class SettingsViewModel(
 
     private fun updateSettings(block: (AppSettings) -> AppSettings) {
         viewModelScope.launch { settingsRepository.updateSettings(block) }
+    }
+
+    fun saveElevenLabsSettings(enabled: Boolean, apiKey: String, voiceId: String, modelId: String) {
+        viewModelScope.launch {
+            settingsRepository.updateSettings {
+                it.copy(
+                    elevenLabsEnabled = enabled,
+                    elevenLabsApiKey = apiKey.trim(),
+                    elevenLabsVoiceId = voiceId.trim(),
+                    elevenLabsModelId = modelId.trim().ifEmpty { "eleven_multilingual_v2" }
+                )
+            }
+        }
+    }
+
+    fun testElevenLabsStrict(
+        apiKey: String,
+        voiceId: String,
+        modelId: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val mgr = voiceOutputManager
+        if (mgr == null) {
+            onResult(false, "Voice output manager not initialized.")
+            return
+        }
+        saveElevenLabsSettings(true, apiKey, voiceId, modelId)
+        mgr.testElevenLabsStrict(
+            apiKey = apiKey.trim(),
+            voiceId = voiceId.trim(),
+            modelId = modelId.trim().ifEmpty { "eleven_multilingual_v2" },
+            onResult = onResult
+        )
     }
 }
