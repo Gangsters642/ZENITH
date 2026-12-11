@@ -45,6 +45,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import com.zenith.assistant.voice.ZenithWakeWordService
+import com.zenith.assistant.overlay.ZenithFloatingBubbleService
+import com.zenith.assistant.automation.ZenithAccessibilityService
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.core.content.ContextCompat
+import android.provider.Settings
+import android.net.Uri
+import android.content.pm.PackageManager
+import android.content.Intent
+import android.Manifest
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -143,78 +159,36 @@ fun SettingsScreen(
             }
 
             // 1. AI CONNECTION ARCHITECTURE CARD (Exact Screenshot Layout)
-            // SETTINGS_BADGES_HUB_V1
-            var selectedSettingsBadge by remember { mutableStateOf<String?>(null) }
+// SETTINGS_BADGES_HUB_V2
+var selectedSettingsBadge by remember { mutableStateOf<String?>(null) }
+val vipContext = LocalContext.current
+val vipBubbleRunning by ZenithFloatingBubbleService.isRunning.collectAsStateWithLifecycle()
+val vipWakeRunning by ZenithWakeWordService.isRunning.collectAsStateWithLifecycle()
 
-            if (selectedSettingsBadge == null) {
-                val badgeItems = listOf(
-                    Triple("API", "API Gateway", "Providers & Keys"),
-                    Triple("VOICE", "Voice & ElevenLabs", if (state.settings.elevenLabsEnabled) "ACTIVE" else "Configure"),
-                    Triple("BRAIN", "Brain & Behavior", "Memory & Replies"),
-                    Triple("AUTOMATION", "Automation & Bubble", if (state.settings.automationEnabled) "ACTIVE" else "Setup"),
-                    Triple("APPEARANCE", "Appearance & Themes", "UI & Visuals")
-                )
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    badgeItems.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { (id, title, badgeText) ->
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { selectedSettingsBadge = id },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    border = BorderStroke(1.dp, primary.copy(alpha = 0.45f))
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = primary.copy(alpha = 0.18f)
-                                        ) {
-                                            Text(
-                                                text = badgeText,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = primary,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(
-                                            text = title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "Tap to open",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            } else {
-                OutlinedButton(
-                    onClick = { selectedSettingsBadge = null },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("← Back to All Settings Badges")
-                }
-            }
+if (selectedSettingsBadge == null) {
+    VipSettingsControlCenterHub(
+        providerCount = state.profiles.size,
+        automationActive = state.settings.automationEnabled && ZenithAccessibilityService.isConnected(),
+        bubbleActive = vipBubbleRunning,
+        wakeActive = vipWakeRunning,
+        elevenLabsActive = state.settings.elevenLabsEnabled,
+        onSelectSection = { selectedSettingsBadge = it }
+    )
+} else {
+    VipSectionTopHeader(
+        sectionId = selectedSettingsBadge ?: "API",
+        onBack = { selectedSettingsBadge = null }
+    )
+    if (selectedSettingsBadge == "AUTOMATION") {
+        VipAutomationAndWakeHub(
+            context = vipContext,
+            bubbleRunning = vipBubbleRunning,
+            wakeRunning = vipWakeRunning
+        )
+    }
+}
 
-            if (selectedSettingsBadge == "API") {
+if (selectedSettingsBadge == "API") {
 GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "AI CONNECTION ARCHITECTURE • ${state.settings.connectionMode.badgeLabel}",
@@ -495,7 +469,7 @@ GlassCard(modifier = Modifier.fillMaxWidth()) {
 
 
             // 3.5 BRAIN IDENTITY, CONTEXT & MEMORY SETTINGS (Phase 3)
-            if (selectedSettingsBadge == "API") {
+            if (selectedSettingsBadge == "BRAIN") {
 GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "BRAIN & MEMORY SETTINGS",
@@ -730,7 +704,7 @@ GlassCard(modifier = Modifier.fillMaxWidth()) {
 }
 
             // 5. VISUAL THEME SECTION (Preserved)
-            if (selectedSettingsBadge == "API") {
+            if (selectedSettingsBadge == "APPEARANCE") {
 GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text("VISUAL THEME", style = MaterialTheme.typography.labelMedium, color = primary)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1021,6 +995,507 @@ private fun ActionPill(
             fontWeight = FontWeight.SemiBold,
             color = accent,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
+    }
+}
+// === VIP_SETTINGS_HUB_COMPONENTS_V2 ===
+
+private val VipCardSurface = Color(0xFF121A33)
+private val VipCardElevated = Color(0xFF182342)
+private val VipCyan = Color(0xFF00F5FF)
+private val VipBlue = Color(0xFF3A86FF)
+private val VipPurple = Color(0xFF9D4EDD)
+private val VipPink = Color(0xFFFF2E93)
+private val VipEmerald = Color(0xFF1EE6A8)
+private val VipAmber = Color(0xFFFFB703)
+
+@Composable
+private fun VipSettingsControlCenterHub(
+    providerCount: Int,
+    automationActive: Boolean,
+    bubbleActive: Boolean,
+    wakeActive: Boolean,
+    elevenLabsActive: Boolean,
+    onSelectSection: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = VipCardSurface,
+            border = BorderStroke(
+                width = 1.2.dp,
+                brush = Brush.horizontalGradient(listOf(VipCyan.copy(alpha = 0.75f), VipPurple.copy(alpha = 0.75f)))
+            )
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "ZENITH CONTROL CENTER",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VipCyan,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Clean, separated settings for APIs, Automation & Pablo Voice",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFDCE8FF)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VipMiniPill(text = "$providerCount APIs", accent = VipBlue)
+                    VipMiniPill(
+                        text = if (automationActive) "Auto ON" else "Auto Setup",
+                        accent = if (automationActive) VipEmerald else VipAmber
+                    )
+                    VipMiniPill(
+                        text = if (wakeActive || bubbleActive) "Pablo Live" else "Standby",
+                        accent = if (wakeActive || bubbleActive) VipCyan else Color(0xFF8899BB)
+                    )
+                }
+            }
+        }
+
+        VipFeaturedCategoryCard(
+            title = "API Gateway & Keys",
+            subtitle = "AI providers, API keys, endpoints, model discovery & fallback only",
+            badgeText = "$providerCount SAVED",
+            accent = VipBlue,
+            icon = Icons.Default.Lock,
+            onClick = { onSelectSection("API") }
+        )
+
+        VipFeaturedCategoryCard(
+            title = "Automation & Wake-Word",
+            subtitle = "Hey Pablo voice wake-word, Galaxy Bubble, Accessibility & Contacts",
+            badgeText = if (automationActive) "ACTIVE" else "CONFIGURE",
+            accent = VipCyan,
+            icon = Icons.Default.Build,
+            onClick = { onSelectSection("AUTOMATION") }
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VipCompactCategoryCard(
+                modifier = Modifier.weight(1f),
+                title = "Voice & TTS",
+                subtitle = "ElevenLabs & speed",
+                badgeText = if (elevenLabsActive) "ELEVENLABS" else "SYSTEM",
+                accent = VipPink,
+                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                onClick = { onSelectSection("VOICE") }
+            )
+            VipCompactCategoryCard(
+                modifier = Modifier.weight(1f),
+                title = "Brain & Pablo",
+                subtitle = "Language & style",
+                badgeText = "VIP AI",
+                accent = VipPurple,
+                icon = Icons.Default.AutoAwesome,
+                onClick = { onSelectSection("BRAIN") }
+            )
+        }
+
+        VipFeaturedCategoryCard(
+            title = "Appearance & System",
+            subtitle = "Dark themes, visual effects & build information",
+            badgeText = "v${BuildConfig.VERSION_NAME}",
+            accent = VipEmerald,
+            icon = Icons.Default.Star,
+            onClick = { onSelectSection("APPEARANCE") }
+        )
+    }
+}
+
+@Composable
+private fun VipSectionTopHeader(
+    sectionId: String,
+    onBack: () -> Unit
+) {
+    val (title, subtitle, accent) = when (sectionId) {
+        "API" -> Triple("API Gateway & Keys", "Pure AI provider setup — zero automation clutter", VipBlue)
+        "AUTOMATION" -> Triple("Automation & Wake-Word", "Hands-free control, Galaxy Bubble & system permissions", VipCyan)
+        "VOICE" -> Triple("Voice & ElevenLabs", "Speech output, language & natural voice settings", VipPink)
+        "BRAIN" -> Triple("Brain & Personality", "Pablo intelligence, language & reply tone", VipPurple)
+        else -> Triple("Appearance & System", "Theme visuals & ZENITH app info", VipEmerald)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = VipCardSurface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.65f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    modifier = Modifier.clickable(onClick = onBack),
+                    shape = RoundedCornerShape(50),
+                    color = accent.copy(alpha = 0.16f),
+                    border = BorderStroke(0.8.dp, accent.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "All Settings",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                VipMiniPill(text = sectionId, accent = accent)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFA7B8D8)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VipAutomationAndWakeHub(
+    context: android.content.Context,
+    bubbleRunning: Boolean,
+    wakeRunning: Boolean
+) {
+    val accessibilityReady = ZenithAccessibilityService.isConnected()
+    val overlayReady = Settings.canDrawOverlays(context)
+    val micReady = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val contactsReady = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = VipCardSurface,
+            border = BorderStroke(1.dp, VipCyan.copy(alpha = 0.5f))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "LIVE HANDS-FREE CONTROLS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VipCyan,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Floating Galaxy Bubble", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (bubbleRunning) "Active over all apps • Tap to speak, drag to X to close" else "Turn ON for 1-tap floating Pablo orb",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (bubbleRunning) VipEmerald else Color(0xFF9EB0D2)
+                        )
+                    }
+                    Switch(
+                        checked = bubbleRunning,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                if (!Settings.canDrawOverlays(context)) {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                } else {
+                                    ZenithFloatingBubbleService.start(context)
+                                }
+                            } else {
+                                ZenithFloatingBubbleService.stop(context)
+                            }
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Wake-Word (\"Hey Pablo\")", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (wakeRunning) "Listening in background • Say Hey Pablo or Hey" else "Enable hands-free background voice assistant",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (wakeRunning) VipEmerald else Color(0xFF9EB0D2)
+                        )
+                    }
+                    Switch(
+                        checked = wakeRunning,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                if (!micReady) {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                } else {
+                                    ContextCompat.startForegroundService(context, Intent(context, ZenithWakeWordService::class.java))
+                                }
+                            } else {
+                                ZenithWakeWordService.stop(context)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = VipCardSurface,
+            border = BorderStroke(1.dp, VipBlue.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "AUTOMATION PERMISSIONS HEALTH",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VipBlue,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+
+                VipPermissionRow(
+                    title = "Accessibility Engine",
+                    subtitle = "Required for WhatsApp & all-app touch automation",
+                    granted = accessibilityReady,
+                    onOpen = {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                )
+                VipPermissionRow(
+                    title = "Display Over Apps",
+                    subtitle = "Required for Floating Galaxy Bubble & HUD pill",
+                    granted = overlayReady,
+                    onOpen = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                )
+                VipPermissionRow(
+                    title = "Contacts (Read & Save)",
+                    subtitle = "Required for searching & saving contacts directly",
+                    granted = contactsReady,
+                    onOpen = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                )
+                VipPermissionRow(
+                    title = "Notification Access",
+                    subtitle = "Read incoming WhatsApp & app notifications",
+                    granted = false,
+                    customBadge = "OPEN",
+                    onOpen = {
+                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VipPermissionRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    customBadge: String? = null,
+    onOpen: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(14.dp),
+        color = VipCardElevated,
+        border = BorderStroke(0.8.dp, if (granted) VipEmerald.copy(alpha = 0.45f) else VipAmber.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9EB0D2), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            VipMiniPill(
+                text = customBadge ?: if (granted) "READY" else "ENABLE",
+                accent = if (granted) VipEmerald else VipAmber
+            )
+        }
+    }
+}
+
+@Composable
+private fun VipFeaturedCategoryCard(
+    title: String,
+    subtitle: String,
+    badgeText: String,
+    accent: Color,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = VipCardSurface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                modifier = Modifier.size(46.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                }
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    VipMiniPill(text = badgeText, accent = accent)
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFA7B8D8),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VipCompactCategoryCard(
+    modifier: Modifier = Modifier,
+    title: String,
+    subtitle: String,
+    badgeText: String,
+    accent: Color,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = VipCardSurface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.16f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+                VipMiniPill(text = badgeText, accent = accent)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFA7B8D8), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun VipMiniPill(text: String, accent: Color) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = accent.copy(alpha = 0.16f),
+        border = BorderStroke(0.7.dp, accent.copy(alpha = 0.5f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = accent,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            maxLines = 1
         )
     }
 }

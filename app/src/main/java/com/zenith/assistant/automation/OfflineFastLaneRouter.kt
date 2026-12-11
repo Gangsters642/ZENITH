@@ -13,63 +13,59 @@ data class FastLaneResult(
     val reply: String = ""
 )
 
-/**
- * 0.1s Instant Offline Fast-Lane Router.
- * Handles simple, unambiguous single-intent device/navigation commands locally with ZERO API latency.
- * Any multi-step or complex command (containing "aur", "and", "search", "chat", "message", "type", etc.)
- * is automatically passed straight to the full AI Brain.
- */
 object OfflineFastLaneRouter {
 
     private val complexSignals = listOf(
-        " aur ", " and ", " phir ", " then ", " uske baad ",
-        "message", "msg", "type", "likh", "send", "bhej",
+        " aur ", " and ", " phir ", " then ", " uske baad ", " और ", " اور ",
+        "message", "msg", "type", "likh", "send", "bhej", "delete", "copy", "forward", "edit", "reply",
         "search", "dhoond", "find", "kya hai", "batao", "weather", "news", "score", "rate",
-        "unread", "notification", "profile", "share", "download", "video"
+        "unread", "notification", "profile", "share", "download", "contact", "save", "privacy", "setting"
     )
 
     suspend fun tryHandle(context: Context, rawCommand: String): FastLaneResult {
         val text = rawCommand.lowercase().trim()
-        if (text.isEmpty() || text.length > 55) return FastLaneResult(false)
+        if (text.isEmpty() || text.length > 65) return FastLaneResult(false)
 
-        // Never intercept multi-step or conversational/web queries
         val padded = " $text "
         if (complexSignals.any { padded.contains(it) }) return FastLaneResult(false)
 
         // 1. Flashlight ON / OFF
-        if (text.contains("flash") || text.contains("torch") || text.contains("light")) {
-            val turnOn = text.contains("on") || text.contains("jala") || text.contains("khol") || text.contains("chala")
-            val turnOff = text.contains("off") || text.contains("band") || text.contains("bujha")
+        if (text.contains("flash") || text.contains("torch") || text.contains("फ्लैश") || text.contains("ٹارچ")) {
+            val turnOn = text.contains("on") || text.contains("jala") || text.contains("khol") || text.contains("chala") || text.contains("ऑन")
+            val turnOff = text.contains("off") || text.contains("band") || text.contains("bujha") || text.contains("बंद") || text.contains("ऑफ")
             if (turnOn xor turnOff) {
-                val ok = setTorch(context, turnOn)
-                return if (ok) {
-                    FastLaneResult(true, if (turnOn) "Flashlight on kar di hai boss!" else "Flashlight band kar di hai boss!")
-                } else FastLaneResult(false)
+                if (setTorch(context, turnOn)) {
+                    return FastLaneResult(true, if (turnOn) "Flashlight on kar di hai boss!" else "Flashlight band kar di hai boss!")
+                }
             }
         }
 
-        // 2. Instant Scroll / Swipe
+        // 2. Scroll / Swipe
         if (text == "scroll down" || text == "neeche scroll karo" || text == "niche scroll karo" || text == "scroll karo" || text == "neeche karo") {
-            val res = ZenithAccessibilityService.instance?.performSwipe("DOWN")
-            if (res?.success == true) return FastLaneResult(true, "Neeche scroll kar diya boss.")
+            if (ZenithAccessibilityService.instance?.performSwipe("DOWN")?.success == true) {
+                return FastLaneResult(true, "Neeche scroll kar diya boss.")
+            }
         }
         if (text == "scroll up" || text == "upar scroll karo" || text == "uper scroll karo" || text == "upar karo") {
-            val res = ZenithAccessibilityService.instance?.performSwipe("UP")
-            if (res?.success == true) return FastLaneResult(true, "Upar scroll kar diya boss.")
+            if (ZenithAccessibilityService.instance?.performSwipe("UP")?.success == true) {
+                return FastLaneResult(true, "Upar scroll kar diya boss.")
+            }
         }
 
-        // 3. Instant Back / Home / Recents
-        if (text == "back" || text == "go back" || text == "wapis jao" || text == "peeche jao") {
-            val res = ZenithAccessibilityService.instance?.executeGlobalAction(GlobalActionType.BACK)
-            if (res?.success == true) return FastLaneResult(true, "Back aa gaya boss.")
+        // 3. Back / Home
+        if (text == "back" || text == "go back" || text == "wapis jao" || text == "peeche jao" || text == "वापस जाओ") {
+            if (ZenithAccessibilityService.instance?.executeGlobalAction(GlobalActionType.BACK)?.success == true) {
+                return FastLaneResult(true, "Back aa gaya boss.")
+            }
         }
         if (text == "home" || text == "go home" || text == "home screen") {
-            val res = ZenithAccessibilityService.instance?.executeGlobalAction(GlobalActionType.HOME)
-            if (res?.success == true) return FastLaneResult(true, "Home screen par aa gaya boss.")
+            if (ZenithAccessibilityService.instance?.executeGlobalAction(GlobalActionType.HOME)?.success == true) {
+                return FastLaneResult(true, "Home screen par aa gaya boss.")
+            }
         }
 
-        // 4. Instant Volume Up / Down / Mute
-        if (text.contains("volume") || text.contains("awaz") || text.contains("aawaz")) {
+        // 4. Volume
+        if (text.contains("volume") || text.contains("awaz") || text.contains("aawaz") || text.contains("वॉल्यूम")) {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             when {
                 text.contains("mute") || text.contains("silent") || text.contains("zero") -> {
@@ -77,8 +73,7 @@ object OfflineFastLaneRouter {
                     return FastLaneResult(true, "Awaz mute kar di hai boss.")
                 }
                 text.contains("full") || text.contains("max") -> {
-                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, max, AudioManager.FLAG_SHOW_UI)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
                     return FastLaneResult(true, "Volume full kar diya hai boss!")
                 }
                 text.contains("up") || text.contains("tez") || text.contains("zyada") || text.contains("barha") -> {
@@ -94,33 +89,50 @@ object OfflineFastLaneRouter {
             }
         }
 
-        // 5. Instant Battery Check (works completely offline)
-        if ((text.contains("battery") || text.contains("betry")) && !text.contains("saver")) {
+        // 5. Battery Check
+        if ((text.contains("battery") || text.contains("betry") || text.contains("बैटरी")) && !text.contains("saver")) {
             val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
             val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
             if (level >= 0 && scale > 0) {
-                val pct = (level * 100) / scale
-                return FastLaneResult(true, "Boss battery abhi $pct percent hai.")
+                return FastLaneResult(true, "Boss battery abhi ${(level * 100) / scale} percent hai.")
             }
         }
 
+        // 6. Instant On-Screen Chat / Button Tap (EN / Roman Urdu / Urdu / Hindi)
+        val hasChatWord = text.contains("chat") || text.contains("चैट") || text.contains("چیٹ")
+        val hasOpenWord = text.contains("khol") || text.contains("open") || text.contains("खोल") || text.contains("کھول")
+        val hasTapWord = text.contains("par click") || text.contains("pe click") || text.contains("par tap") || text.contains("pe tap") || text.contains("पर क्लिक") || text.contains("پہ کلک")
+        if ((hasChatWord && hasOpenWord) || hasTapWord) {
+            val target = text
+                .replace(Regex("(ki|ka|ke|ko|par|pe|per|chat|kholo|khol|do|karo|open|click|tap|please|zara|bhai|boss|yaar|की|का|के|को|पर|चैट|खोलो|खोल|करो|क्लिक|کی|کا|کے|کو|پہ|چیٹ|کھولو|کھول|کرو|کلک)"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (target.length in 2..36) {
+                val res = ZenithAccessibilityService.instance?.findAndTapSmart(target, preferProfile = false)
+                if (res?.success == true) {
+                    return FastLaneResult(true, "Khol diya boss!")
+                }
+            }
+        }
 
-        // 6. Instant Single-App Launch (e.g., "WhatsApp kholo", "open YouTube")
-        val openTriggers = listOf("open ", "kholo", "khol do", "chala do", "launch ")
-        if (openTriggers.any { text.contains(it) }) {
-            val targetName = text
+        // 7. Instant Single-App Launch (e.g., "WhatsApp kholo", "YouTube खोलो")
+        val appTriggers = listOf("open ", "kholo", "khol do", "chala do", "launch ", "खोलो", "کھولو")
+        if (appTriggers.any { text.contains(it) }) {
+            val targetApp = text
                 .replace("open ", "")
                 .replace("launch ", "")
                 .replace("kholo", "")
                 .replace("khol do", "")
                 .replace("chala do", "")
                 .replace("karo", "")
+                .replace("खोलो", "")
+                .replace("کھولو", "")
                 .trim()
-            if (targetName.length in 2..22 && !targetName.contains(" ")) {
-                val launched = launchAppByLabel(context, targetName)
+            if (targetApp.length in 2..22 && !targetApp.contains(" ")) {
+                val launched = launchAppByLabel(context, targetApp)
                 if (launched != null) {
-                    return FastLaneResult(true, "$launched khul gaya hai ji, aage batayein!")
+                    return FastLaneResult(true, "$launched khul gaya hai boss, aage batayein!")
                 }
             }
         }
@@ -132,9 +144,9 @@ object OfflineFastLaneRouter {
         return runCatching {
             val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val backCam = cm.cameraIdList.firstOrNull { id ->
-                val chars = cm.getCameraCharacteristics(id)
-                chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                val c = cm.getCameraCharacteristics(id)
+                c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
             } ?: return false
             cm.setTorchMode(backCam, on)
             true

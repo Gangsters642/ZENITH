@@ -303,23 +303,27 @@ class ZenithWakeWordService : Service() {
     }
 
     private fun handleSpokenCommand(commandText: String) {
-        releaseRecognizer()
-        mainHandler.removeCallbacks(restartRunnable)
-
-        val lower = commandText.lowercase()
-        val sleepKeywords = listOf("stop listening", "bas karo", "go to sleep", "sleep mode", "shukriya zenith", "bye zenith", "offline ho jao", "abhi jao", "bubble hatao")
+        val lower = commandText.lowercase().trim()
+        val sleepKeywords = listOf(
+            "stop listening", "bas karo", "go to sleep", "sleep mode",
+            "shukriya zenith", "bye zenith", "offline ho jao", "abhi jao", "bubble hatao"
+        )
         if (sleepKeywords.any { lower.contains(it) }) {
-            state = AgentState.SPEAKING
-        _liveVisualState.value = "SPEAKING"
+            activeCommandJob?.cancel()
             val app = applicationContext as? ZenithApplication ?: return
+            state = AgentState.SPEAKING
+            _liveVisualState.value = "SPEAKING"
+            ZenithFloatingBubbleService.stop(this)
+            ZenithLiveAgentBus.clearHud()
             serviceScope.launch {
                 val settings = app.container.settingsRepository.settingsFlow.first()
-                ZenithFloatingBubbleService.stop(this@ZenithWakeWordService)
-                ZenithLiveAgentBus.clearHud()
-                app.container.voiceOutputManager.speak("Theek hai boss, offline ja raha hoon — jab zaroorat ho Hey Pablo bol dena!", settings) {
+                app.container.voiceOutputManager.speak(
+                    "Theek hai boss, offline ja raha hoon — jab zaroorat ho Hey Pablo bol dena!",
+                    settings
+                ) {
                     if (!isStopping && !isPausedForActiveMic) {
                         state = AgentState.WAKE_WORD
-                        scheduleRestart(600L)
+                        scheduleRestart(500L)
                     }
                 }
             }
@@ -327,15 +331,17 @@ class ZenithWakeWordService : Service() {
         }
 
         activeCommandJob?.cancel()
-        AgentTaskStateTracker.startTask(commandText)
         val app = applicationContext as? ZenithApplication ?: return
 
         activeCommandJob = serviceScope.launch {
+            ZenithLiveAgentBus.setHudStream("YOU SAID", commandText, isLiveStream = false)
+
+            // 1. 0.15s Instant Verified Fast-Lane (hardware, back/scroll, single app launch, single chat open)
             val fast = OfflineFastLaneRouter.tryHandle(this@ZenithWakeWordService, commandText)
             if (fast.handled) {
                 state = AgentState.SPEAKING
                 _liveVisualState.value = "SPEAKING"
-                AgentTaskStateTracker.complete(fast.reply, verified = true)
+                ZenithLiveAgentBus.setHudStream("PABLO", fast.reply, isLiveStream = false)
                 updateNotification("Fast: ${fast.reply.take(45)}")
                 val cfg = app.container.settingsRepository.settingsFlow.first()
                 app.container.voiceOutputManager.speak(
@@ -351,37 +357,36 @@ class ZenithWakeWordService : Service() {
                 return@launch
             }
 
+            // 2. Full Autonomous AI Agent Execution
             state = AgentState.THINKING
             _liveVisualState.value = "THINKING"
             updateNotification("Heard: \"${commandText.take(45)}\"")
 
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[ZENITH VIP AUTONOMOUS AGENT (PABLO): " +
-                "1) HONEST & VERIFIED EXECUTION: NEVER claim an action succeeded unless the tool returned verified success. If a tool reports ambiguity (multiple contacts/items), ask the user to clarify. If a tool returns CONFIRMATION REQUIRED with a confirmationToken, ask the user for approval and ONLY pass that token after user confirms. " +
-                "2) PREFER NATIVE TOOLS FIRST: Use search_contacts_native / create_contact / update_contact / delete_contact for Contacts, and reply_to_notification for supported notifications before falling back to UI automation. " +
-                "3) VERIFIED UNIVERSAL GUI AUTOMATION: Use see_screen (fresh snapshot required after navigation), find_and_tap, tap_id, long_press_id, swipe_element, type_in_id, type_into_focused_field, clear_text_field, perform_global_action. Obey negative constraints strictly (send mat karna -> submit=false). NEVER tap left avatar to open a chat. " +
-                "4) NATURAL VIP VIBE: Talk like a warm, witty best friend (Roman Urdu/Urdu/English matching user) in 1-2 short spoken sentences. Never echo raw tool output or JSON.] $commandText"
+            val voicePrompt = "[ZENITH PABLO — ACTION-FIRST AUTONOMOUS AGENT: " +
+                "1) ACT IMMEDIATELY — NEVER JUST READ LISTS: If user asks to open a chat/video/menu, CALL find_and_tap(target) RIGHT NOW! NEVER stop after see_screen to read chat names aloud. Match STT phonetic typos (Matter AI = Meta AI). NEVER tap left avatar to open a chat. " +
+                "2) COMPLETE MULTI-STEP WORKFLOWS: " +
+                "- SEND/TYPE: open chat -> type_into_focused_field(text, submit=true). If user says send mat karna / sirf type karo, MUST pass submit=false. " +
+                "- DELETE MESSAGE: see_screen -> long_press_id(msgId) -> see_screen -> tap Delete/Trash icon -> see_screen -> ask user Delete for me or Delete for everyone -> tap their choice. " +
+                "- COPY / FORWARD / EDIT / REPLY: long_press_id(msgId) -> see_screen -> tap Copy / Forward / 3-dot Edit; for Reply use swipe_element(msgId, RIGHT) then type. " +
+                "- ADD CONTACT: Ask name & phone number if missing, confirm once, then call create_contact(displayName, phoneNumber) directly (fast & syncs to WhatsApp). " +
+                "3) WARM VIP PABLO STYLE: Reply in 1-2 short, natural, friendly sentences matching user Roman Urdu/Urdu/Hindi/English. NEVER repeat raw tool logs, IDs, or coordinates.] $commandText"
 
-            val outcome = withScopedTools(HANDS_FREE_TOOL_ALLOWLIST, source = "voice") {
+            app.container.toolRegistry.activeAllowedToolNames = HANDS_FREE_TOOL_ALLOWLIST
+            val outcome = try {
                 app.container.chatRepository.sendMessage(
                     text = voicePrompt,
                     settings = settings
                 )
+            } finally {
+                app.container.toolRegistry.activeAllowedToolNames = null
             }
 
-            val replyText = sanitizeSpokenReply(
-                outcome.fold(
-                    onSuccess = {
-                        AgentTaskStateTracker.complete(it.aiMessage.content.take(90), verified = true)
-                        it.aiMessage.content
-                    },
-                    onFailure = { err ->
-                        val msg = "Sorry boss, issue aa gaya: ${err.localizedMessage?.take(60) ?: "connection error"}"
-                        AgentTaskStateTracker.fail(msg)
-                        msg
-                    }
-                )
+            val rawReply = outcome.fold(
+                onSuccess = { it.aiMessage.content },
+                onFailure = { "Sorry boss, connection ya API issue aa gaya." }
             )
+            val replyText = sanitizeSpokenReply(rawReply)
 
             state = AgentState.SPEAKING
             _liveVisualState.value = "SPEAKING"
@@ -520,54 +525,27 @@ class ZenithWakeWordService : Service() {
             "long_press_id",
             "double_tap_id",
             "swipe_element",
-            "drag_from_to",
-            "clear_text_field",
             "swipe_screen",
             "type_in_id",
             "type_into_focused_field",
+            "clear_text_field",
             "wait_seconds",
             "perform_global_action",
             "open_android_app",
             "list_active_notifications",
-            "get_device_status",
+            "search_contacts",
+            "create_contact",
+            "dial_phone_number",
+            "draft_whatsapp_message",
             "set_volume",
             "set_flashlight",
             "set_brightness",
-            "set_dnd_mode",
             "set_alarm",
             "set_timer",
-            "search_contacts",
-            "get_task_state",
-            "reply_to_notification",
-            "delete_contact",
-            "update_contact",
-            "create_contact",
-            "search_contacts_native",
-            "dial_phone_number",
-            "draft_sms",
-            "draft_whatsapp_message",
             "web_search",
             "read_webpage",
-            "save_memory",
             "control_zenith_system",
-            "create_routine",
-            "delete_provider",
-            "delete_routine",
-            "get_app_settings",
-            "get_automation_status",
-            "list_providers",
-            "list_routines",
-            "open_device_settings",
-            "run_routine_now",
-            "set_continuous_voice_mode",
-            "set_default_provider",
-            "set_provider_enabled",
-            "set_wake_word_service",
-            "switch_active_provider",
-            "test_provider_connection",
-            "toggle_provider_fallback",
-            "toggle_routine",
-            "update_app_settings",
+            "save_memory",
             "search_memory"
         )
 
