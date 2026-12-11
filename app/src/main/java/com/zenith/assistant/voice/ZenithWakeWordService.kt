@@ -52,6 +52,8 @@ class ZenithWakeWordService : Service() {
     private var isStopping = false
     private var state: AgentState = AgentState.WAKE_WORD
     private var consecutiveCommandTimeouts = 0
+    private var pendingSpeechBuffer = ""
+    private var bufferHops = 0
 
     private val restartRunnable = Runnable {
         if (!isStopping && !isPausedForActiveMic) {
@@ -164,6 +166,14 @@ class ZenithWakeWordService : Service() {
                 override fun onError(error: Int) {
                     if (isStopping || isPausedForActiveMic) return
                     if (forCommand) {
+                        if (pendingSpeechBuffer.isNotBlank()) {
+                            val flush = pendingSpeechBuffer.trim()
+                            pendingSpeechBuffer = ""
+                            bufferHops = 0
+                            consecutiveCommandTimeouts = 0
+                            handleSpokenCommand(flush)
+                            return
+                        }
                         consecutiveCommandTimeouts++
                         if (consecutiveCommandTimeouts >= 3) {
                             // User is silent -> return quietly to standby wake-word mode
@@ -197,10 +207,27 @@ class ZenithWakeWordService : Service() {
                         }
                     } else {
                         if (best.isEmpty()) {
-                            scheduleRestart(450L)
+                            if (pendingSpeechBuffer.isNotBlank()) {
+                                val flush = pendingSpeechBuffer.trim()
+                                pendingSpeechBuffer = ""
+                                bufferHops = 0
+                                handleSpokenCommand(flush)
+                            } else {
+                                scheduleRestart(450L)
+                            }
                         } else {
                             consecutiveCommandTimeouts = 0
-                            handleSpokenCommand(best)
+                            val combined = if (pendingSpeechBuffer.isBlank()) best else "$pendingSpeechBuffer $best".trim()
+                            if (looksIncompleteUtterance(combined) && bufferHops < 2) {
+                                pendingSpeechBuffer = combined
+                                bufferHops++
+                                ZenithLiveAgentBus.setHudStream("LISTENING (AAGE BOLEIN)", combined, isLiveStream = true)
+                                scheduleRestart(160L)
+                            } else {
+                                pendingSpeechBuffer = ""
+                                bufferHops = 0
+                                handleSpokenCommand(combined)
+                            }
                         }
                     }
                 }
@@ -229,8 +256,8 @@ class ZenithWakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 if (forCommand) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2400L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1900L)
                 }
             }
             sr.startListening(intent)
@@ -322,7 +349,7 @@ class ZenithWakeWordService : Service() {
         val app = applicationContext as? ZenithApplication ?: return
         serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[ZENITH VIP ACTION-FIRST AGENT (PABLO): 1) NEVER JUST DESCRIBE THE SCREEN — ACT IMMEDIATELY: When user says open/tap/click/delete/send/scroll anything, EXECUTE the tool immediately! NEVER stop after see_screen to read out a list of chats or options when user asked you to open one! 2) PHONETIC STT TOLERANCE + 1-STEP TAP: Speech recognition often misspells names phonetically (e.g. Matter AI = Meta AI, Reswan = Rizwan). ALWAYS call find_and_tap(target=...) first to tap any chat, button, or video in ONE step (it automatically skips profile avatars and fuzzy-matches spelling). If find_and_tap fails, call see_screen, pick the closest phonetic match, and call tap_id immediately in the same turn. 3) COMPLETE UNIVERSAL TOOLS: You have find_and_tap, see_screen, tap_id, long_press_id (for delete/forward/star), double_tap_id, swipe_element (for swipe-to-reply/archive), swipe_screen, drag_from_to, type_into_focused_field(text, submit), clear_text_field, wait_seconds, perform_global_action, control_zenith_system, and provider/settings tools. 4) STRICT CONSTRAINTS & VIBE: Obey negative constraints (send mat karna -> submit=false). Reply warmly like a witty VIP best friend (Pablo) in 1-2 short spoken sentences matching user Roman Urdu/Urdu/English.] $commandText"
+            val voicePrompt = "[ZENITH VIP AUTONOMOUS AGENT (PABLO): 1) NATURAL HUMAN REPLY ONLY: Talk like a smart, warm, witty VIP best friend (Roman Urdu/Urdu/English matching user). NEVER repeat raw tool outputs, element IDs, coordinates, or function names (NEVER say Tapped element [5] or Long-pressed element). Summarize naturally in your own words. 2) COMPLETE MULTI-STEP WORKFLOWS (DO NOT STOP HALFWAY): - DELETE MESSAGE: Call see_screen -> long_press_id(messageId) -> wait_seconds(0.5) -> see_screen -> tap the Delete/Trash icon in TOP BAR -> wait_seconds(0.4) -> see_screen -> read options (Delete for me / Delete for everyone / Cancel). If user did not specify which one, STOP and ask naturally: Sirf apni taraf se delete karoon ya sab ki taraf se (Delete for everyone)? Then tap their chosen option. - REACT / FORWARD / EDIT / REPLY: For Reply, use swipe_element(messageId, RIGHT) then type_into_focused_field. For React/Forward/Edit, long_press_id(messageId) -> wait_seconds(0.5) -> see_screen -> tap emoji reaction, Forward icon, or 3-dot -> Edit -> type_in_id -> Save. - DYNAMIC ADD CONTACT (WhatsApp OR Phone Contacts — ZERO HARDCODING): Open New Chat/Add Contact screen -> call see_screen to see ONLY the real visible fields (e.g. First name, Last name, Country code, Phone, Email if present) -> ask user step-by-step naturally -> fill each exact field using type_in_id(fieldId, value, submit=false). Know Pakistani phone numbers have 10 digits after +92 (e.g. 3001234567) or 11 digits starting with 03; if digits are incomplete, ask for the remaining digits. Always ask confirmation before tapping Save! - SETTINGS & PRIVACY (e.g. Profile Photo Privacy -> My contacts except / Only share with): Navigate via see_screen + find_and_tap (3-dot -> Settings -> Privacy -> Profile photo). When contact-selection screen opens, tell user you are there and ask which names to select, then search/tap each and save. 3) PHONETIC TOLERANCE & AVATAR RULE: Match STT phonetic typos (Matter AI = Meta AI). Use find_and_tap(target) for 1-step taps. NEVER tap <AVATAR/PROFILE-PIC | left> to open a chat. Obey negative constraints (send mat karna -> submit=false). Keep spoken replies crisp (1-2 natural sentences, no markdown).] $commandText"
 
             val prevFilter = app.container.toolRegistry.activeAllowedToolNames
             app.container.toolRegistry.activeAllowedToolNames = HANDS_FREE_TOOL_ALLOWLIST
@@ -335,10 +362,10 @@ class ZenithWakeWordService : Service() {
                 app.container.toolRegistry.activeAllowedToolNames = prevFilter
             }
 
-            val replyText = outcome.fold(
+            val replyText = sanitizeSpokenReply(outcome.fold(
                 onSuccess = { it.aiMessage.content },
-                onFailure = { "Sorry sir, connection issue aa gaya." }
-            )
+                onFailure = { "Sorry boss, connection issue aa gaya." }
+            ))
 
             state = AgentState.SPEAKING
         _liveVisualState.value = "SPEAKING"
@@ -376,6 +403,27 @@ class ZenithWakeWordService : Service() {
                 }
             )
         }
+    }
+
+
+    private fun looksIncompleteUtterance(text: String): Boolean {
+        val t = text.lowercase().trim()
+        val digits = t.filter { it.isDigit() }
+        // User is dictating a phone number (3..9 digits so far, Pakistani numbers need 10-11 digits)
+        if (digits.length in 3..9 && !t.contains("volume") && !t.contains("minute") && !t.contains("alarm") && !t.contains("timer") && !t.contains("baje")) {
+            return true
+        }
+        val trailingConnectors = listOf(" aur", " phir", " usko", " uske", " matlab", " yani", " ke", " number hai", " naam hai")
+        return trailingConnectors.any { t.endsWith(it) }
+    }
+
+    private fun sanitizeSpokenReply(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("\\[[^\\]]{15,}\\]"), "")
+            .replace(Regex("(?i)(tapped element \\[\\d+\\][^.!\\n]*[.!]?|long-pressed element \\[\\d+\\][^.!\\n]*[.!]?|tool_result[^\\n]*|executed global action[^.!\\n]*[.!]?)"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return if (cleaned.isNotBlank()) cleaned else "Ho gaya boss, aage batayein!"
     }
 
     private fun releaseRecognizer() {
@@ -460,6 +508,7 @@ class ZenithWakeWordService : Service() {
             "drag_from_to",
             "clear_text_field",
             "swipe_screen",
+            "type_in_id",
             "type_into_focused_field",
             "wait_seconds",
             "perform_global_action",

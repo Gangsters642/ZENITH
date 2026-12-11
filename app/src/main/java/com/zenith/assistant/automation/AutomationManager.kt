@@ -30,6 +30,7 @@ interface AutomationGateway {
     suspend fun doubleTapElementId(id: Int): AutomationActionResult
     suspend fun swipeElementId(id: Int, direction: String): AutomationActionResult
     suspend fun dragBetweenIds(fromId: Int, toId: Int): AutomationActionResult
+    suspend fun typeIntoElementId(id: Int, text: String, submit: Boolean = false): AutomationActionResult
     suspend fun clearFocusedTextField(): AutomationActionResult
     suspend fun swipeScreen(direction: String): AutomationActionResult
     suspend fun tapCoordinates(x: Int, y: Int): AutomationActionResult
@@ -220,6 +221,13 @@ class AutomationManager(
         val service = ZenithAccessibilityService.instance
             ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
         return service.dragBetweenElementIds(fromId, toId)
+    }
+
+    override suspend fun typeIntoElementId(id: Int, text: String, submit: Boolean): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.typeIntoElementById(id, text, submit)
     }
 
     override suspend fun clearFocusedTextField(): AutomationActionResult {

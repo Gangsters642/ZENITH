@@ -120,6 +120,9 @@ class Phase4AutomationTest {
         override suspend fun dragBetweenIds(fromId: Int, toId: Int) =
             if (accessibilityOn) AutomationActionResult(true, message = "Dragged [$fromId]->[$toId].")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun typeIntoElementId(id: Int, text: String, submit: Boolean) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Typed into [$id].")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
         override suspend fun clearFocusedTextField() =
             if (accessibilityOn) AutomationActionResult(true, message = "Cleared.")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")

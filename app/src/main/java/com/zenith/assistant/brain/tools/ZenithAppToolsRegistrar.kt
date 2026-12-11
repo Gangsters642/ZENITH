@@ -1208,6 +1208,19 @@ object ZenithAppToolsRegistrar {
 
         registry.register(
             RegisteredTool(
+                name = "type_in_id",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"integer","minimum":1,"description":"Input box [id] from see_screen"},"text":{"type":"string"},"submit":{"type":"boolean","description":"Set true to tap Send/Search after typing"}},"required":["id","text"]}""",
+                purpose = "Focus a SPECIFIC input box [id] from see_screen and type text into it (essential for multi-field forms like WhatsApp New Contact, Phone Contacts, First Name, Last Name, Phone Number, Email, Search bars, and Edit Message box).",
+                inputSchema = """{"id":4,"text":"Ali Khan","submit":false}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("type_in_id", automation.typeIntoElementId(args.optInt("id", -1), args.optString("text"), args.optBoolean("submit", false)))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
                 name = "clear_text_field",
                 parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Clear all text inside the active/visible input box on screen.",

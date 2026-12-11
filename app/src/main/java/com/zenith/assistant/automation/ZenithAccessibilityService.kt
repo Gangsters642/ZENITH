@@ -336,6 +336,72 @@ class ZenithAccessibilityService : AccessibilityService() {
         else AutomationActionResult(false, requiresPermission = true, message = "Drag gesture failed.")
     }
 
+
+    fun typeIntoElementById(id: Int, text: String, submit: Boolean = false): AutomationActionResult {
+        val root = rootInActiveWindow
+            ?: return AutomationActionResult(false, message = "No active window to type into.")
+        val targetRect = indexedBounds[id]
+            ?: return AutomationActionResult(false, message = "Element ID [$id] not found. Call see_screen first.")
+
+        val targetNode = findEditableNearRect(root, targetRect)
+        if (targetNode != null) {
+            targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            val ok = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (ok) {
+                if (submit) submitActiveField(root, targetNode)
+                return AutomationActionResult(
+                    true,
+                    message = if (submit) "Entered text in field [$id] and submitted." else "Entered text in field [$id]."
+                )
+            }
+        }
+
+        // Fallback: tap the exact box coordinates first, then set text on focused field
+        performTapCoordinates(targetRect.exactCenterX(), targetRect.exactCenterY())
+        return typeTextSmart(text, submit)
+    }
+
+    private fun findEditableNearRect(root: AccessibilityNodeInfo, target: Rect): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestDist = Double.MAX_VALUE
+        val r = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isVisibleToUser && n.isEditable) {
+                n.getBoundsInScreen(r)
+                if (!r.isEmpty) {
+                    val dx = (r.centerX() - target.centerX()).toDouble()
+                    val dy = (r.centerY() - target.centerY()).toDouble()
+                    val dist = kotlin.math.hypot(dx, dy)
+                    if (dist < bestDist && (Rect.intersects(r, target) || dist < 140.0)) {
+                        bestDist = dist
+                        best = n
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return best
+    }
+
+    private fun submitActiveField(root: AccessibilityNodeInfo, inputNode: AccessibilityNodeInfo) {
+        val sendBtn = findNodeByTextOrDesc(root, "Send")
+            ?: findNodeByTextOrDesc(root, "Search")
+        if (sendBtn != null) {
+            clickElementByText(sendBtn.contentDescription?.toString() ?: sendBtn.text?.toString() ?: "Send")
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+    }
+
     fun clearFocusedText(): AutomationActionResult {
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window.")
