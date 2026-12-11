@@ -699,7 +699,7 @@ class ZenithAccessibilityService : AccessibilityService() {
 
         fun isConnected(): Boolean = instance != null
 
-        private fun normalizePhonetic(input: String): String {
+        fun normalizePhonetic(input: String): String {
             var s = input.lowercase()
                 .replace(Regex("[^a-z0-9\\u0600-\\u06FF\\u0900-\\u097F ]"), " ")
                 .replace(Regex("\\s+"), " ")
@@ -718,7 +718,7 @@ class ZenithAccessibilityService : AccessibilityService() {
             return s.trim()
         }
 
-        private fun phoneticMatchScore(rawQuery: String, normQuery: String, rawLabel: String): Double {
+        fun phoneticMatchScore(rawQuery: String, normQuery: String, rawLabel: String): Double {
             val qLow = rawQuery.lowercase().trim()
             val lLow = rawLabel.lowercase().trim()
             if (lLow == qLow) return 1.0
