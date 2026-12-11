@@ -1116,6 +1116,19 @@ object ZenithAppToolsRegistrar {
 
         registry.register(
             RegisteredTool(
+                name = "find_and_tap",
+                parametersSchemaJson = """{"type":"object","properties":{"target":{"type":"string","description":"Visible chat, button, video, or menu name to tap (built-in phonetic fuzzy matching handles STT typos like Matter AI -> Meta AI)"},"preferProfile":{"type":"boolean","description":"Set true ONLY if user explicitly wants to open profile photo"}},"required":["target"]}""",
+                purpose = "FAST 1-STEP UNIVERSAL TAP: Finds and taps ANY chat, contact, video, button, or menu on the current screen in ONE call with built-in phonetic fuzzy matching (skips profile avatars automatically). ALWAYS call this immediately when user says open/tap/click something — do NOT stop to read the list!",
+                inputSchema = """{"target":"Meta AI","preferProfile":false}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("find_and_tap", automation.findAndTapSmart(args.optString("target"), args.optBoolean("preferProfile", false)))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
                 name = "see_screen",
                 parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Read the ENTIRE currently visible Android screen (ALL chats, unread badges, videos, buttons, input boxes) as a clean numbered list [1], [2], [3]... ALWAYS call this before tapping on WhatsApp, YouTube, or any app.",

@@ -425,7 +425,164 @@ class ZenithAccessibilityService : AccessibilityService() {
         }
     }
 
+
+    fun findAndTapSmart(query: String, preferProfile: Boolean = false): AutomationActionResult {
+        val root = rootInActiveWindow
+            ?: return AutomationActionResult(false, message = "No active window available.")
+        val rawQuery = query.trim()
+        if (rawQuery.isEmpty()) {
+            return AutomationActionResult(false, message = "Target name cannot be empty.")
+        }
+
+        val dm = resources.displayMetrics
+        val screenW = dm.widthPixels.coerceAtLeast(1)
+        val density = dm.density.coerceAtLeast(1f)
+        val normQuery = normalizePhonetic(rawQuery)
+
+        data class Candidate(
+            val node: AccessibilityNodeInfo,
+            val label: String,
+            val rect: Rect,
+            val score: Double
+        )
+
+        val candidates = mutableListOf<Candidate>()
+        val rect = Rect()
+
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            if (node.isVisibleToUser) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val label = text.ifEmpty { desc }
+                if (label.isNotEmpty() && label.length <= 120) {
+                    node.getBoundsInScreen(rect)
+                    if (!rect.isEmpty && rect.width() > 6 && rect.height() > 6) {
+                        val cls = node.className?.toString()?.lowercase().orEmpty()
+                        val isImg = cls.contains("imageview") || cls.contains("imagebutton")
+                        val wDp = rect.width() / density
+                        val hDp = rect.height() / density
+                        val isSmallSquare = wDp in 24f..98f && hDp in 24f..98f && kotlin.math.abs(wDp - hDp) <= 20f
+                        val isFarLeft = rect.centerX() < (screenW * 0.24f)
+                        val lowerAll = "$label ${node.viewIdResourceName.orEmpty()}".lowercase()
+                        val isAvatar = lowerAll.contains("profile") || lowerAll.contains("avatar") ||
+                            lowerAll.contains("contact photo") || (isImg && isSmallSquare && isFarLeft)
+
+                        var score = phoneticMatchScore(rawQuery, normQuery, label)
+                        if (score >= 0.54) {
+                            if (isAvatar && !preferProfile) {
+                                score -= 0.65
+                            } else if (isAvatar && preferProfile) {
+                                score += 0.25
+                            } else if (!isImg && rect.centerX() >= screenW * 0.22f) {
+                                // Prefer actual center text/row over icons
+                                score += 0.12
+                            }
+                            if (score >= 0.54) {
+                                candidates.add(Candidate(node, label, Rect(rect), score))
+                            }
+                        }
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))
+            }
+        }
+
+        walk(root)
+        val best = candidates.maxByOrNull { it.score }
+            ?: return AutomationActionResult(false, message = "No visible item matching \"$rawQuery\" found on current screen.")
+
+        // 1. Real finger gesture tap on exact center of matched text/row
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val tapRes = performTapCoordinates(best.rect.exactCenterX(), best.rect.exactCenterY())
+            if (tapRes.success) {
+                return AutomationActionResult(
+                    true,
+                    message = "Tapped \"${best.label}\" (matched \"$rawQuery\") at (${best.rect.centerX()}, ${best.rect.centerY()})."
+                )
+            }
+        }
+
+        // 2. Fallback: Accessibility ACTION_CLICK on clickable ancestor
+        var clickable: AccessibilityNodeInfo? = best.node
+        while (clickable != null && !clickable.isClickable) {
+            clickable = clickable.parent
+        }
+        if (clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
+            return AutomationActionResult(true, message = "Clicked \"${best.label}\".")
+        }
+        return AutomationActionResult(false, message = "Found \"${best.label}\" but tap failed.")
+    }
+
+    private fun normalizePhonetic(input: String): String {
+        var s = input.lowercase()
+            .replace(Regex("[^a-z0-9\\u0600-\\u06FF ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        // Collapse common STT phonetic confusions (e.g. "matter ai" -> "mata ai" ~ "meta ai")
+        s = s.replace("ph", "f")
+            .replace("ck", "k")
+            .replace("ee", "i")
+            .replace("oo", "u")
+            .replace("aa", "a")
+            .replace(Regex("(.)\\1+"), "$1")
+            .replace("er", "a")
+            .replace("ar", "a")
+            .replace("z", "s")
+            .replace("w", "v")
+            .replace("c", "k")
+        return s.trim()
+    }
+
+    private fun phoneticMatchScore(rawQuery: String, normQuery: String, rawLabel: String): Double {
+        val qLow = rawQuery.lowercase().trim()
+        val lLow = rawLabel.lowercase().trim()
+        if (lLow == qLow) return 1.0
+        if (lLow.startsWith(qLow) || qLow.startsWith(lLow)) return 0.94
+        if (lLow.contains(qLow)) return 0.88
+
+        val normLabel = normalizePhonetic(rawLabel)
+        if (normLabel.isEmpty() || normQuery.isEmpty()) return 0.0
+        if (normLabel == normQuery) return 0.96
+        if (normLabel.contains(normQuery)) return 0.86
+
+        val fullSim = levenshteinSim(normQuery, normLabel)
+        val qWords = normQuery.split(" ").filter { it.isNotBlank() }
+        val lWords = normLabel.split(" ").filter { it.isNotBlank() }
+        if (qWords.isEmpty() || lWords.isEmpty()) return fullSim
+
+        var wordSimSum = 0.0
+        for (qw in qWords) {
+            val bestW = lWords.maxOf { lw ->
+                if (lw.contains(qw) || qw.contains(lw)) 0.90 else levenshteinSim(qw, lw)
+            }
+            wordSimSum += bestW
+        }
+        val avgWordSim = wordSimSum / qWords.size
+        return maxOf(fullSim, avgWordSim * 0.94)
+    }
+
+    private fun levenshteinSim(a: String, b: String): Double {
+        val maxLen = maxOf(a.length, b.length)
+        if (maxLen == 0) return 1.0
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            for (j in 0..b.length) prev[j] = curr[j]
+        }
+        return 1.0 - (prev[b.length].toDouble() / maxLen.toDouble())
+    }
+
     fun clickElementByText(query: String): AutomationActionResult {
+        val smart = findAndTapSmart(query, preferProfile = false)
+        if (smart.success) return smart
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window available to inspect.")
         val cleaned = query.trim()

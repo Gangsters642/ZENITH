@@ -143,7 +143,79 @@ fun SettingsScreen(
             }
 
             // 1. AI CONNECTION ARCHITECTURE CARD (Exact Screenshot Layout)
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            // SETTINGS_BADGES_HUB_V1
+            var selectedSettingsBadge by remember { mutableStateOf<String?>(null) }
+
+            if (selectedSettingsBadge == null) {
+                val badgeItems = listOf(
+                    Triple("API", "API Gateway", "Providers & Keys"),
+                    Triple("VOICE", "Voice & ElevenLabs", if (state.settings.elevenLabsEnabled) "ACTIVE" else "Configure"),
+                    Triple("BRAIN", "Brain & Behavior", "Memory & Replies"),
+                    Triple("AUTOMATION", "Automation & Bubble", if (state.settings.automationEnabled) "ACTIVE" else "Setup"),
+                    Triple("APPEARANCE", "Appearance & Themes", "UI & Visuals")
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    badgeItems.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { (id, title, badgeText) ->
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { selectedSettingsBadge = id },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, primary.copy(alpha = 0.45f))
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = primary.copy(alpha = 0.18f)
+                                        ) {
+                                            Text(
+                                                text = badgeText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = primary,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Tap to open",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { selectedSettingsBadge = null },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("← Back to All Settings Badges")
+                }
+            }
+
+            if (selectedSettingsBadge == "API") {
+GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "AI CONNECTION ARCHITECTURE • ${state.settings.connectionMode.badgeLabel}",
                     style = MaterialTheme.typography.labelMedium,
@@ -188,9 +260,11 @@ fun SettingsScreen(
                     )
                 }
             }
+}
 
             // 2. ADD / EDIT AI PROVIDER FORM CARD
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            if (selectedSettingsBadge == "API") {
+GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -389,6 +463,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.tertiary
                 )
             }
+}
 
             // 3. SAVED PROVIDER PROFILE CARDS (Matches Screenshot)
             state.profiles.forEach { profile ->
@@ -420,7 +495,8 @@ fun SettingsScreen(
 
 
             // 3.5 BRAIN IDENTITY, CONTEXT & MEMORY SETTINGS (Phase 3)
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            if (selectedSettingsBadge == "API") {
+GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "BRAIN & MEMORY SETTINGS",
                     style = MaterialTheme.typography.labelMedium,
@@ -513,10 +589,12 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+}
 
             
             // VOICE INTEGRATION (ELEVENLABS) — Right beside API Gateway
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            if (selectedSettingsBadge == "VOICE") {
+GlassCard(modifier = Modifier.fillMaxWidth()) {
                 var elEnabled by remember(state.settings.elevenLabsEnabled) { mutableStateOf(state.settings.elevenLabsEnabled) }
                 var elKey by remember(state.settings.elevenLabsApiKey) { mutableStateOf(state.settings.elevenLabsApiKey) }
                 var elVoiceId by remember(state.settings.elevenLabsVoiceId) { mutableStateOf(state.settings.elevenLabsVoiceId) }
@@ -607,9 +685,11 @@ fun SettingsScreen(
                     ) { Text(if (elTesting) "Testing..." else "Test Voice") }
                 }
             }
+}
 
             // 4. VOICE & TTS SECTION (Preserved)
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            if (selectedSettingsBadge == "VOICE") {
+GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "VOICE & SPEECH",
                     style = MaterialTheme.typography.labelMedium,
@@ -647,9 +727,11 @@ fun SettingsScreen(
                     Text("Test Voice Output")
                 }
             }
+}
 
             // 5. VISUAL THEME SECTION (Preserved)
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            if (selectedSettingsBadge == "API") {
+GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text("VISUAL THEME", style = MaterialTheme.typography.labelMedium, color = primary)
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
@@ -665,10 +747,12 @@ fun SettingsScreen(
                     }
                 }
             }
+}
 
 
 
-            GlassCard(
+            if (selectedSettingsBadge == "AUTOMATION") {
+GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onOpenAutomation
             ) {
@@ -690,9 +774,11 @@ fun SettingsScreen(
                     Text("OPEN", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.Bold)
                 }
             }
+}
 
 
-            GlassCard(
+            if (selectedSettingsBadge == "AUTOMATION") {
+GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onOpenRoutines
             ) {
@@ -713,9 +799,11 @@ fun SettingsScreen(
                     Text("OPEN", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.Bold)
                 }
             }
+}
 
             // 6. SYSTEM -> UPDATES (ZENITH Update Center)
-            GlassCard(
+            if (selectedSettingsBadge == "APPEARANCE") {
+GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onOpenUpdates
             ) {
@@ -736,6 +824,7 @@ fun SettingsScreen(
                     Text("OPEN", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.Bold)
                 }
             }
+}
 
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -826,7 +915,8 @@ private fun SavedProviderCard(
         if (!profile.enabled) append(" [DISABLED]")
     }
 
-    GlassCard(
+    if (selectedSettingsBadge == "API") {
+GlassCard(
         modifier = Modifier.fillMaxWidth(),
         borderColor = if (isActive) primary.copy(alpha = 0.7f) else primary.copy(alpha = 0.22f)
     ) {
@@ -912,6 +1002,7 @@ private fun SavedProviderCard(
             ActionPill("DELETE", MaterialTheme.colorScheme.error, onDeleteProfile)
         }
     }
+}
 }
 
 @Composable

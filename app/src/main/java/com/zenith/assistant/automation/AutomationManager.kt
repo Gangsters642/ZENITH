@@ -25,6 +25,7 @@ interface AutomationGateway {
     suspend fun inspectScreen(): Pair<AutomationActionResult, JSONArray>
     suspend fun seeScreen(): Pair<AutomationActionResult, JSONObject>
     suspend fun tapElementId(id: Int): AutomationActionResult
+    suspend fun findAndTapSmart(target: String, preferProfile: Boolean = false): AutomationActionResult
     suspend fun longPressElementId(id: Int, durationMs: Long = 800L): AutomationActionResult
     suspend fun doubleTapElementId(id: Int): AutomationActionResult
     suspend fun swipeElementId(id: Int, direction: String): AutomationActionResult
@@ -184,6 +185,13 @@ class AutomationManager(
         val service = ZenithAccessibilityService.instance
             ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
         return service.tapElementById(id)
+    }
+
+    override suspend fun findAndTapSmart(target: String, preferProfile: Boolean): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.findAndTapSmart(target, preferProfile)
     }
 
     override suspend fun longPressElementId(id: Int, durationMs: Long): AutomationActionResult {

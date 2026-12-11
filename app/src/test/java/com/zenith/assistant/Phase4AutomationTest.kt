@@ -105,6 +105,9 @@ class Phase4AutomationTest {
         override suspend fun tapElementId(id: Int) =
             if (accessibilityOn) AutomationActionResult(true, message = "Tapped [$id].")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun findAndTapSmart(target: String, preferProfile: Boolean) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Tapped $target.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
         override suspend fun longPressElementId(id: Int, durationMs: Long) =
             if (accessibilityOn) AutomationActionResult(true, message = "Long-pressed [$id].")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
