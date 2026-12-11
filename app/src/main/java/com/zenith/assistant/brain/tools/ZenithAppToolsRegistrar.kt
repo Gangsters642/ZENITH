@@ -82,7 +82,7 @@ object ZenithAppToolsRegistrar {
         }
         registerPhase5Tools(registry, routineGateway, wakeWordGateway, directCommsGateway)
         if (webSearchEngine != null) { registerWebSearchTools(registry, webSearchEngine) }
-        if (appContext != null) { registerZenithSystemControlTools(registry, appContext, settingsRepository) }
+        if (appContext != null && settingsRepository != null) { registerZenithSystemControlTools(registry, appContext, settingsRepository) }
         if (enableNavigationTool) {
             registerNavigationTools(registry)
         }
