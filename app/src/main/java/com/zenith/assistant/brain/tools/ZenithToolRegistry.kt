@@ -1,5 +1,7 @@
 package com.zenith.assistant.brain.tools
 
+import com.zenith.assistant.agent.AgentExecutionContext
+
 import com.zenith.assistant.ai.AIToolSpec
 import org.json.JSONObject
 
@@ -11,7 +13,7 @@ class ZenithToolRegistry {
     var activeAllowedToolNames: Set<String>? = null
 
     private fun filteredTools(): List<RegisteredTool> {
-        val allow = activeAllowedToolNames
+        val allow = AgentExecutionContext.currentAllowedTools() ?: activeAllowedToolNames
         return if (allow.isNullOrEmpty()) tools.values.toList()
         else tools.values.filter { it.name in allow }
     }

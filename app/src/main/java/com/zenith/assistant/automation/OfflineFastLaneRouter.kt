@@ -16,7 +16,7 @@ data class FastLaneResult(
 /**
  * 0.1s Instant Offline Fast-Lane Router.
  * Handles simple, unambiguous single-intent device/navigation commands locally with ZERO API latency.
- * Any multi-step or complex command (containing "aur", "and", "search", "message", "type", etc.)
+ * Any multi-step or complex command (containing "aur", "and", "search", "chat", "message", "type", etc.)
  * is automatically passed straight to the full AI Brain.
  */
 object OfflineFastLaneRouter {
@@ -28,7 +28,7 @@ object OfflineFastLaneRouter {
         "unread", "notification", "profile", "share", "download", "video"
     )
 
-    fun tryHandle(context: Context, rawCommand: String): FastLaneResult {
+    suspend fun tryHandle(context: Context, rawCommand: String): FastLaneResult {
         val text = rawCommand.lowercase().trim()
         if (text.isEmpty() || text.length > 55) return FastLaneResult(false)
 
@@ -105,22 +105,6 @@ object OfflineFastLaneRouter {
             }
         }
 
-
-        // 5b. Instant 0.15s On-Screen Chat / Item Tap (e.g. "Matter AI ki chat kholo", "Rizwan open karo", "Three dot par click karo")
-        val isSingleChatOrTap = (text.contains("chat") && (text.contains("khol") || text.contains("open"))) ||
-            text.contains("par click") || text.contains("pe click") || text.contains("par tap") || text.contains("pe tap")
-        if (isSingleChatOrTap) {
-            val target = text
-                .replace(Regex("\\b(ki|ka|ke|ko|par|pe|per|chat|kholo|khol|do|karo|open|click|tap|please|zara|bhai|boss|yaar)\\b"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (target.length in 2..36) {
-                val tapRes = ZenithAccessibilityService.instance?.findAndTapSmart(target, preferProfile = false)
-                if (tapRes?.success == true) {
-                    return FastLaneResult(true, "Khol diya boss!")
-                }
-            }
-        }
 
         // 6. Instant Single-App Launch (e.g., "WhatsApp kholo", "open YouTube")
         val openTriggers = listOf("open ", "kholo", "khol do", "chala do", "launch ")
