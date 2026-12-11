@@ -20,6 +20,10 @@ import android.view.animation.DecelerateInterpolator
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.zenith.assistant.voice.ZenithWakeWordService
 import com.zenith.assistant.web.ZenithLiveAgentBus
@@ -44,7 +48,11 @@ class ZenithFloatingBubbleService : Service() {
     private var closeParams: WindowManager.LayoutParams? = null
     private var closeShowing = false
     private var isOverCloseZone = false
+    private var hudContainer: LinearLayout? = null
+    private var hudTagView: TextView? = null
     private var hudPillView: TextView? = null
+    private val hudHandler = Handler(Looper.getMainLooper())
+    private var hudRollRunnable: Runnable? = null
     private var hudPillParams: WindowManager.LayoutParams? = null
     private var hudShowing = false
 
@@ -114,37 +122,55 @@ class ZenithFloatingBubbleService : Service() {
         }
         closeView = CloseDropTargetView(this)
 
-        // Prepare Floating Live HUD Pill (sleek dark-glass live status banner)
+        // Prepare VIP 2-Line Rolling Teleprompter HUD Pill
         hudPillParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            (screenWidth * 0.86f).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (44 * density).toInt()
+            y = (38 * density).toInt()
         }
-        hudPillView = TextView(this).apply {
-            setTextColor(Color.parseColor("#EAF4FF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+
+        val hPad = (16 * density).toInt()
+        val vPad = (10 * density).toInt()
+
+        hudTagView = TextView(this).apply {
+            setTextColor(Color.parseColor("#00F5FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
             maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (screenWidth * 0.78f).toInt()
-            val hPad = (16 * density).toInt()
-            val vPad = (9 * density).toInt()
+        }
+
+        hudPillView = TextView(this).apply {
+            setTextColor(Color.parseColor("#F1F6FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            minLines = 1
+            maxLines = 2
+            setLineSpacing(2.5f * density, 1.0f)
+        }
+
+        hudContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(hPad, vPad, hPad, vPad)
-            background = GradientDrawable().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#EE0A1124"), Color.parseColor("#EE141838"))
+            ).apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 24 * density
-                setColor(Color.parseColor("#E00B1224"))
-                setStroke((1.3f * density).toInt(), Color.parseColor("#9900F5FF"))
+                cornerRadius = 20 * density
+                setStroke((1.5f * density).toInt(), Color.parseColor("#B300F5FF"))
             }
+            addView(hudTagView)
+            addView(hudPillView)
         }
 
         scope.launch {
-            ZenithLiveAgentBus.hudPillText.collect { txt ->
-                if (txt.isBlank()) hideHudPill() else showOrUpdateHudPill(txt)
+            ZenithLiveAgentBus.hudPillState.collect { st ->
+                if (st.text.isBlank()) hideHudPill() else showOrUpdateHudPill(st.tag, st.text, st.isLiveStream)
             }
         }
 
@@ -267,22 +293,92 @@ class ZenithFloatingBubbleService : Service() {
     }
 
 
-    private fun showOrUpdateHudPill(text: String) {
-        val tv = hudPillView ?: return
+    private fun showOrUpdateHudPill(tag: String, fullText: String, isLiveStream: Boolean) {
+        val box = hudContainer ?: return
+        val tagTv = hudTagView ?: return
+        val bodyTv = hudPillView ?: return
         val lp = hudPillParams ?: return
-        tv.text = "✦  $text"
+
+        hudRollRunnable?.let { hudHandler.removeCallbacks(it) }
+        hudRollRunnable = null
+
+        val cleanTag = tag.ifBlank { "ZENITH" }
+        val badgeColor = when {
+            cleanTag.contains("LISTEN") -> Color.parseColor("#00F5D4")
+            cleanTag.contains("THINK") || cleanTag.contains("SEARCH") || cleanTag.contains("WORK") -> Color.parseColor("#C77DFF")
+            cleanTag.contains("SPEAK") || cleanTag.contains("REPLY") -> Color.parseColor("#FF6B9D")
+            else -> Color.parseColor("#00F5FF")
+        }
+        tagTv.setTextColor(badgeColor)
+        tagTv.text = "✦  $cleanTag"
+
+        val normalized = fullText.replace(Regex("\\s+"), " ").trim()
+        val windowChars = 76
+
+        if (isLiveStream || normalized.length <= windowChars) {
+            // Live speaking: keep only the rolling tail so oldest words erase smoothly as pill fills
+            bodyTv.text = tailWindow(normalized, windowChars)
+        } else {
+            // Long completed text/reply: smoothly roll forward line-by-line so user sees every word
+            val words = normalized.split(" ")
+            var cursor = 0
+            fun buildSlice(startIdx: Int): Pair<String, Int> {
+                val sb = StringBuilder()
+                var i = startIdx
+                while (i < words.size) {
+                    val nextLen = if (sb.isEmpty()) words[i].length else sb.length + 1 + words[i].length
+                    if (nextLen > windowChars && sb.isNotEmpty()) break
+                    if (sb.isNotEmpty()) sb.append(' ')
+                    sb.append(words[i])
+                    i++
+                }
+                return sb.toString() to i
+            }
+
+            val first = buildSlice(0)
+            bodyTv.text = first.first
+            cursor = first.second
+
+            if (cursor < words.size) {
+                val roller = object : Runnable {
+                    override fun run() {
+                        if (!hudShowing) return
+                        // Shift window forward by ~1 line (~34 chars) so top line rolls out & new line enters below
+                        val stepBackStart = (cursor - 4).coerceAtLeast(0)
+                        val next = buildSlice(stepBackStart)
+                        bodyTv.text = next.first
+                        if (next.second < words.size) {
+                            cursor = next.second
+                            hudHandler.postDelayed(this, 1350L)
+                        }
+                    }
+                }
+                hudRollRunnable = roller
+                hudHandler.postDelayed(roller, 1450L)
+            }
+        }
+
         if (!hudShowing) {
             runCatching {
-                windowManager.addView(tv, lp)
+                windowManager.addView(box, lp)
                 hudShowing = true
             }
         }
     }
 
+    private fun tailWindow(text: String, maxChars: Int): String {
+        if (text.length <= maxChars) return text
+        val cut = text.takeLast(maxChars)
+        val firstSpace = cut.indexOf(' ')
+        return if (firstSpace in 1..14) "…" + cut.substring(firstSpace + 1) else "…$cut"
+    }
+
     private fun hideHudPill() {
+        hudRollRunnable?.let { hudHandler.removeCallbacks(it) }
+        hudRollRunnable = null
         if (!hudShowing) return
-        val tv = hudPillView ?: return
-        runCatching { windowManager.removeView(tv) }
+        val box = hudContainer ?: return
+        runCatching { windowManager.removeView(box) }
         hudShowing = false
     }
 

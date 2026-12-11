@@ -25,6 +25,11 @@ interface AutomationGateway {
     suspend fun inspectScreen(): Pair<AutomationActionResult, JSONArray>
     suspend fun seeScreen(): Pair<AutomationActionResult, JSONObject>
     suspend fun tapElementId(id: Int): AutomationActionResult
+    suspend fun longPressElementId(id: Int, durationMs: Long = 800L): AutomationActionResult
+    suspend fun doubleTapElementId(id: Int): AutomationActionResult
+    suspend fun swipeElementId(id: Int, direction: String): AutomationActionResult
+    suspend fun dragBetweenIds(fromId: Int, toId: Int): AutomationActionResult
+    suspend fun clearFocusedTextField(): AutomationActionResult
     suspend fun swipeScreen(direction: String): AutomationActionResult
     suspend fun tapCoordinates(x: Int, y: Int): AutomationActionResult
     suspend fun waitSeconds(seconds: Double): AutomationActionResult
@@ -179,6 +184,41 @@ class AutomationManager(
         val service = ZenithAccessibilityService.instance
             ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
         return service.tapElementById(id)
+    }
+
+    override suspend fun longPressElementId(id: Int, durationMs: Long): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.longPressElementById(id, durationMs)
+    }
+
+    override suspend fun doubleTapElementId(id: Int): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.doubleTapElementById(id)
+    }
+
+    override suspend fun swipeElementId(id: Int, direction: String): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.swipeElementById(id, direction)
+    }
+
+    override suspend fun dragBetweenIds(fromId: Int, toId: Int): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.dragBetweenElementIds(fromId, toId)
+    }
+
+    override suspend fun clearFocusedTextField(): AutomationActionResult {
+        requireMasterEnabled()?.let { return it }
+        val service = ZenithAccessibilityService.instance
+            ?: return AutomationActionResult(false, requiresPermission = true, message = "ZENITH Accessibility Service is not enabled.")
+        return service.clearFocusedText()
     }
 
     override suspend fun swipeScreen(direction: String): AutomationActionResult {

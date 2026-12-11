@@ -103,6 +103,7 @@ class ZenithContainer(appContext: Context) {
             wakeWordGateway = wakeWordController,
             directCommsGateway = directCommsController,
             webSearchEngine = webSearchEngine,
+            appContext = this.appContext,
             enableNavigationTool = true
         )
     }

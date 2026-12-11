@@ -105,6 +105,21 @@ class Phase4AutomationTest {
         override suspend fun tapElementId(id: Int) =
             if (accessibilityOn) AutomationActionResult(true, message = "Tapped [$id].")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun longPressElementId(id: Int, durationMs: Long) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Long-pressed [$id].")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun doubleTapElementId(id: Int) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Double-tapped [$id].")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun swipeElementId(id: Int, direction: String) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Swiped [$id] $direction.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun dragBetweenIds(fromId: Int, toId: Int) =
+            if (accessibilityOn) AutomationActionResult(true, message = "Dragged [$fromId]->[$toId].")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
+        override suspend fun clearFocusedTextField() =
+            if (accessibilityOn) AutomationActionResult(true, message = "Cleared.")
+            else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")
         override suspend fun swipeScreen(direction: String) =
             if (accessibilityOn) AutomationActionResult(true, message = "Swiped $direction.")
             else AutomationActionResult(false, requiresPermission = true, message = "Accessibility required.")

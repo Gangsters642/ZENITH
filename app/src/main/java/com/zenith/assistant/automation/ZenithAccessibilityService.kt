@@ -58,7 +58,7 @@ class ZenithAccessibilityService : AccessibilityService() {
 
     private val indexedBounds = ConcurrentHashMap<Int, Rect>()
 
-    fun seeScreenNumbered(maxItems: Int = 110): Pair<AutomationActionResult, JSONObject> {
+    fun seeScreenNumbered(maxItems: Int = 130): Pair<AutomationActionResult, JSONObject> {
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window available to read.") to JSONObject()
 
@@ -69,17 +69,18 @@ class ZenithAccessibilityService : AccessibilityService() {
         val density = dm.density.coerceAtLeast(1f)
         val pkg = root.packageName?.toString().orEmpty()
 
-        data class UiEntry(
+        data class UiNode(
             val zone: String,
             val pos: String,
             val role: String,
             val label: String,
+            val flags: String,
             val rect: Rect,
-            val sortY: Int,
-            val sortX: Int
+            val cy: Int,
+            val cx: Int
         )
 
-        val rawEntries = mutableListOf<UiEntry>()
+        val rawNodes = mutableListOf<UiNode>()
         val seenKeys = HashSet<String>()
         val rect = Rect()
 
@@ -110,15 +111,16 @@ class ZenithAccessibilityService : AccessibilityService() {
                 combined.contains("more options") || combined.contains("overflow") || combined.contains("three dot") -> "3-DOT MENU"
                 combined.contains("contact photo") || combined.contains("profile pic") || combined.contains("avatar") ||
                     combined.contains("profile photo") || (zone == "MAIN" && isImg && isSquareSmall && onFarLeft) -> "AVATAR/PROFILE-PIC"
-                isImg -> "ICON BUTTON"
+                isImg -> "ICON"
                 cls.contains("button") -> "BUTTON"
-                node.isClickable -> "TEXT/ROW"
+                node.isClickable -> "ROW/TEXT"
                 else -> "TEXT"
             }
         }
 
-        fun walk(node: AccessibilityNodeInfo?) {
-            if (node == null || rawEntries.size >= maxItems) return
+        fun walk(node: AccessibilityNodeInfo?, parentLongClickable: Boolean) {
+            if (node == null || rawNodes.size >= maxItems) return
+            val isLong = node.isLongClickable || parentLongClickable
             if (node.isVisibleToUser) {
                 val text = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
@@ -142,12 +144,12 @@ class ZenithAccessibilityService : AccessibilityService() {
                         val cy = rect.centerY()
                         val zone = when {
                             cy < screenH * 0.13f -> "TOP"
-                            cy > screenH * 0.87f -> "BOTTOM"
+                            cy > screenH * 0.86f -> "BOTTOM"
                             else -> "MAIN"
                         }
                         val hPos = when {
-                            cx < screenW * 0.26f -> "left"
-                            cx > screenW * 0.74f -> "right"
+                            cx < screenW * 0.28f -> "left"
+                            cx > screenW * 0.72f -> "right"
                             else -> "center"
                         }
                         val posTag = when (zone) {
@@ -156,21 +158,23 @@ class ZenithAccessibilityService : AccessibilityService() {
                             else -> hPos
                         }
                         val role = classifyRole(node, label, resHint, rect, zone)
-
-                        // Skip decorative non-clickable text-less icons unless they have a clear role
                         val useful = text.isNotEmpty() || desc.isNotEmpty() || node.isEditable || node.isClickable || role == "3-DOT MENU" || role == "AVATAR/PROFILE-PIC"
                         if (useful) {
-                            val dedupKey = "$role|${label.take(50)}@${cx / 24},${cy / 24}"
+                            val dedupKey = "$role|${label.take(50)}@${cx / 22},${cy / 22}"
                             if (seenKeys.add(dedupKey)) {
-                                rawEntries.add(
-                                    UiEntry(
+                                val flagList = mutableListOf<String>()
+                                if (isLong && zone == "MAIN") flagList.add("hold")
+                                if (node.isSelected) flagList.add("SELECTED")
+                                rawNodes.add(
+                                    UiNode(
                                         zone = zone,
                                         pos = posTag,
                                         role = role,
-                                        label = label.take(110),
+                                        label = label.take(105),
+                                        flags = if (flagList.isEmpty()) "" else " | " + flagList.joinToString(","),
                                         rect = Rect(rect),
-                                        sortY = cy / 20,
-                                        sortX = cx
+                                        cy = cy,
+                                        cx = cx
                                     )
                                 )
                             }
@@ -179,60 +183,171 @@ class ZenithAccessibilityService : AccessibilityService() {
                 }
             }
             for (i in 0 until node.childCount) {
-                if (rawEntries.size >= maxItems) break
-                walk(node.getChild(i))
+                if (rawNodes.size >= maxItems) break
+                walk(node.getChild(i), isLong)
             }
         }
 
-        walk(root)
+        walk(root, false)
 
-        // Sort visually top-to-bottom, left-to-right inside each zone
-        val topItems = rawEntries.filter { it.zone == "TOP" }.sortedWith(compareBy({ it.sortY }, { it.sortX }))
-        val mainItems = rawEntries.filter { it.zone == "MAIN" }.sortedWith(compareBy({ it.sortY }, { it.sortX }))
-        val bottomItems = rawEntries.filter { it.zone == "BOTTOM" }.sortedWith(compareBy({ it.sortY }, { it.sortX }))
-
+        val rowTolerancePx = (26f * density).toInt().coerceAtLeast(35)
         val sb = StringBuilder()
         var nextId = 1
 
-        fun appendSection(title: String, items: List<UiEntry>) {
+        fun appendGroupedZone(title: String, items: List<UiNode>) {
             if (items.isEmpty()) return
             sb.append("=== ").append(title).append(" ===\n")
-            for (item in items) {
-                val id = nextId++
-                indexedBounds[id] = item.rect
-                sb.append("[").append(id).append("] ")
-                    .append(item.label)
-                    .append(" [").append(item.role).append(" | ").append(item.pos).append("]\n")
+            val sorted = items.sortedWith(compareBy({ it.cy }, { it.cx }))
+            val rows = mutableListOf<MutableList<UiNode>>()
+            for (item in sorted) {
+                val lastRow = rows.lastOrNull()
+                if (lastRow != null && kotlin.math.abs(item.cy - lastRow.first().cy) <= rowTolerancePx) {
+                    lastRow.add(item)
+                } else {
+                    rows.add(mutableListOf(item))
+                }
+            }
+            rows.forEachIndexed { rIdx, row ->
+                row.sortBy { it.cx }
+                sb.append("  Row ").append(rIdx + 1).append(": ")
+                row.forEachIndexed { cIdx, item ->
+                    val id = nextId++
+                    indexedBounds[id] = item.rect
+                    if (cIdx > 0) sb.append("  |  ")
+                    sb.append("[").append(id).append("] ")
+                        .append(item.label)
+                        .append(" <").append(item.role).append(" | ").append(item.pos).append(item.flags).append(">")
+                }
+                sb.append("\n")
             }
         }
 
-        sb.append("ACTIVE APP: ").append(pkg).append("\n")
-        appendSection("TOP BAR", topItems)
-        appendSection("MAIN SCREEN", mainItems)
-        appendSection("BOTTOM BAR", bottomItems)
+        sb.append("ACTIVE APP: ").append(pkg).append(" (").append(screenW).append("x").append(screenH).append(")\n")
+        appendGroupedZone("TOP BAR", rawNodes.filter { it.zone == "TOP" })
+        appendGroupedZone("MAIN SCREEN", rawNodes.filter { it.zone == "MAIN" })
+        appendGroupedZone("BOTTOM / INPUT BAR", rawNodes.filter { it.zone == "BOTTOM" })
 
         val total = nextId - 1
         val payload = JSONObject().apply {
             put("appPackage", pkg)
             put("elementCount", total)
-            put("screenMap", sb.toString().trimEnd())
+            put("screenGraph", sb.toString().trimEnd())
         }
         return AutomationActionResult(
             true,
-            message = "Structured screen blueprint ready ($pkg): $total elements organized by TOP/MAIN/BOTTOM zones with exact positions and roles."
+            message = "VIP Screen Graph ready ($pkg): $total elements grouped by visual rows & zones."
         ) to payload
     }
 
     fun tapElementById(id: Int): AutomationActionResult {
         val rect = indexedBounds[id]
-            ?: return AutomationActionResult(
-                false,
-                message = "Element ID [$id] not found. Call see_screen first to get current IDs."
-            )
+            ?: return AutomationActionResult(false, message = "Element ID [$id] not found. Call see_screen first.")
         val res = performTapCoordinates(rect.exactCenterX(), rect.exactCenterY())
         return if (res.success) {
             AutomationActionResult(true, message = "Tapped element [$id] at (${rect.centerX()}, ${rect.centerY()}).")
         } else res
+    }
+
+    fun longPressElementById(id: Int, durationMs: Long = 800L): AutomationActionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return AutomationActionResult(false, message = "Long-press gesture requires Android 7+.")
+        }
+        val rect = indexedBounds[id]
+            ?: return AutomationActionResult(false, message = "Element ID [$id] not found. Call see_screen first.")
+        val hold = durationMs.coerceIn(500L, 2500L)
+        val path = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, hold)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = dispatchGesture(gesture, null, null)
+        return if (ok) {
+            AutomationActionResult(true, message = "Long-pressed element [$id] for ${hold}ms. Call wait_seconds(0.5) then see_screen to see newly opened action icons (e.g. Delete, Forward, Reply, Copy, 3-dot).")
+        } else {
+            AutomationActionResult(false, requiresPermission = true, message = "Long-press failed. Re-enable ZENITH Accessibility Service.")
+        }
+    }
+
+    fun doubleTapElementById(id: Int): AutomationActionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return AutomationActionResult(false, message = "Double-tap gesture requires Android 7+.")
+        }
+        val rect = indexedBounds[id]
+            ?: return AutomationActionResult(false, message = "Element ID [$id] not found. Call see_screen first.")
+        val p1 = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
+        val p2 = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0L, 45L))
+            .addStroke(GestureDescription.StrokeDescription(p2, 130L, 45L))
+            .build()
+        val ok = dispatchGesture(gesture, null, null)
+        return if (ok) AutomationActionResult(true, message = "Double-tapped element [$id].")
+        else AutomationActionResult(false, requiresPermission = true, message = "Double-tap failed.")
+    }
+
+    fun swipeElementById(id: Int, direction: String): AutomationActionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return AutomationActionResult(false, message = "Element swipe requires Android 7+.")
+        }
+        val rect = indexedBounds[id]
+            ?: return AutomationActionResult(false, message = "Element ID [$id] not found. Call see_screen first.")
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val sx = rect.exactCenterX().coerceIn(20f, w - 20f)
+        val sy = rect.exactCenterY().coerceIn(20f, h - 20f)
+
+        val (ex, ey) = when (direction.trim().uppercase()) {
+            "RIGHT" -> (sx + w * 0.48f).coerceAtMost(w - 12f) to sy
+            "LEFT" -> (sx - w * 0.48f).coerceAtLeast(12f) to sy
+            "UP" -> sx to (sy - h * 0.32f).coerceAtLeast(24f)
+            "DOWN" -> sx to (sy + h * 0.32f).coerceAtMost(h - 24f)
+            else -> (sx + w * 0.48f).coerceAtMost(w - 12f) to sy
+        }
+
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
+            .build()
+        val ok = dispatchGesture(gesture, null, null)
+        return if (ok) AutomationActionResult(true, message = "Swiped element [$id] $direction.")
+        else AutomationActionResult(false, requiresPermission = true, message = "Element swipe failed.")
+    }
+
+    fun dragBetweenElementIds(fromId: Int, toId: Int): AutomationActionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return AutomationActionResult(false, message = "Drag gesture requires Android 7+.")
+        }
+        val rFrom = indexedBounds[fromId]
+            ?: return AutomationActionResult(false, message = "Source element [$fromId] not found.")
+        val rTo = indexedBounds[toId]
+            ?: return AutomationActionResult(false, message = "Target element [$toId] not found.")
+
+        val path = Path().apply {
+            moveTo(rFrom.exactCenterX(), rFrom.exactCenterY())
+            lineTo(rTo.exactCenterX(), rTo.exactCenterY())
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 450L))
+            .build()
+        val ok = dispatchGesture(gesture, null, null)
+        return if (ok) AutomationActionResult(true, message = "Dragged element [$fromId] to [$toId].")
+        else AutomationActionResult(false, requiresPermission = true, message = "Drag gesture failed.")
+    }
+
+    fun clearFocusedText(): AutomationActionResult {
+        val root = rootInActiveWindow
+            ?: return AutomationActionResult(false, message = "No active window.")
+        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findFirstEditableNode(root)
+            ?: return AutomationActionResult(false, message = "No text input box found to clear.")
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        }
+        val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return if (ok) AutomationActionResult(true, message = "Cleared text input box.")
+        else AutomationActionResult(false, message = "Could not clear text input box.")
     }
 
     fun inspectActiveScreen(maxElements: Int = 160): Pair<AutomationActionResult, JSONArray> {

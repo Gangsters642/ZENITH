@@ -19,6 +19,12 @@ data class LiveAgentProgress(
     val sources: List<WebSourceChip> = emptyList()
 )
 
+data class HudPillState(
+    val tag: String = "",
+    val text: String = "",
+    val isLiveStream: Boolean = false
+)
+
 object ZenithLiveAgentBus {
     private val _searchModeEnabled = MutableStateFlow(false)
     val searchModeEnabled: StateFlow<Boolean> = _searchModeEnabled.asStateFlow()
@@ -32,16 +38,46 @@ object ZenithLiveAgentBus {
     private val _hudPillText = MutableStateFlow("")
     val hudPillText: StateFlow<String> = _hudPillText.asStateFlow()
 
+    private val _hudPillState = MutableStateFlow(HudPillState())
+    val hudPillState: StateFlow<HudPillState> = _hudPillState.asStateFlow()
+
     fun toggleSearchMode() {
         _searchModeEnabled.value = !_searchModeEnabled.value
+    }
+
+    fun setSearchMode(enabled: Boolean) {
+        _searchModeEnabled.value = enabled
     }
 
     fun toggleDeepThinkMode() {
         _deepThinkEnabled.value = !_deepThinkEnabled.value
     }
 
+    fun setDeepThinkMode(enabled: Boolean) {
+        _deepThinkEnabled.value = enabled
+    }
+
     fun setHudText(text: String) {
         _hudPillText.value = text
+        _hudPillState.value = if (text.isBlank()) {
+            HudPillState()
+        } else {
+            HudPillState(tag = "ZENITH", text = text, isLiveStream = false)
+        }
+    }
+
+    fun setHudStream(tag: String, text: String, isLiveStream: Boolean = true) {
+        _hudPillText.value = text
+        _hudPillState.value = if (text.isBlank()) {
+            HudPillState()
+        } else {
+            HudPillState(tag = tag, text = text, isLiveStream = isLiveStream)
+        }
+    }
+
+    fun clearHud() {
+        _hudPillText.value = ""
+        _hudPillState.value = HudPillState()
     }
 
     fun startProgress(modeLabel: String, headline: String) {
@@ -52,7 +88,7 @@ object ZenithLiveAgentBus {
             steps = listOf(headline),
             sources = emptyList()
         )
-        _hudPillText.value = headline
+        setHudStream(modeLabel.uppercase(), headline, isLiveStream = false)
     }
 
     fun addStep(step: String) {
@@ -60,7 +96,7 @@ object ZenithLiveAgentBus {
             val nextSteps = (cur.steps + step).distinct().takeLast(6)
             cur.copy(isActive = true, headline = step, steps = nextSteps)
         }
-        _hudPillText.value = step
+        setHudStream("WORKING", step, isLiveStream = false)
     }
 
     fun addSources(newSources: List<WebSourceChip>) {

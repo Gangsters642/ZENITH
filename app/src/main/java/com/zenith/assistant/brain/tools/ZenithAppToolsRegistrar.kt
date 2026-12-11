@@ -9,6 +9,11 @@ import com.zenith.assistant.automation.DirectCommsGateway
 import com.zenith.assistant.routines.RoutineGateway
 import com.zenith.assistant.voice.WakeWordGateway
 import com.zenith.assistant.web.ZenithWebSearchEngine
+import android.content.Context
+import android.provider.Settings
+import com.zenith.assistant.overlay.ZenithFloatingBubbleService
+import com.zenith.assistant.voice.ZenithWakeWordService
+import com.zenith.assistant.web.ZenithLiveAgentBus
 import com.zenith.assistant.automation.GlobalActionType
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
@@ -49,6 +54,7 @@ object ZenithAppToolsRegistrar {
         wakeWordGateway: WakeWordGateway? = null,
         directCommsGateway: DirectCommsGateway? = null,
         webSearchEngine: ZenithWebSearchEngine? = null,
+        appContext: Context? = null,
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
@@ -76,6 +82,7 @@ object ZenithAppToolsRegistrar {
         }
         registerPhase5Tools(registry, routineGateway, wakeWordGateway, directCommsGateway)
         if (webSearchEngine != null) { registerWebSearchTools(registry, webSearchEngine) }
+        if (appContext != null) { registerZenithSystemControlTools(registry, appContext, settingsRepository) }
         if (enableNavigationTool) {
             registerNavigationTools(registry)
         }
@@ -1136,6 +1143,71 @@ object ZenithAppToolsRegistrar {
 
         registry.register(
             RegisteredTool(
+                name = "long_press_id",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"integer","minimum":1},"durationMs":{"type":"integer","minimum":500,"maximum":2500}},"required":["id"]}""",
+                purpose = "Long-press (press and hold) any numbered element [id] from see_screen. Essential for selecting messages/chats/photos to delete, forward, star, copy, pin, or open contextual top-bar actions on ANY app.",
+                inputSchema = """{"id":5,"durationMs":800}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("long_press_id", automation.longPressElementId(args.optInt("id", -1), args.optLong("durationMs", 800L)))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "double_tap_id",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"integer","minimum":1}},"required":["id"]}""",
+                purpose = "Double-tap any numbered element [id] from see_screen (e.g. like posts/reels, react, zoom).",
+                inputSchema = """{"id":3}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("double_tap_id", automation.doubleTapElementId(args.optInt("id", -1)))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "swipe_element",
+                parametersSchemaJson = """{"type":"object","properties":{"id":{"type":"integer","minimum":1},"direction":{"type":"string","enum":["LEFT","RIGHT","UP","DOWN"]}},"required":["id","direction"]}""",
+                purpose = "Swipe directly on a specific element [id] in LEFT/RIGHT/UP/DOWN direction (e.g. swipe RIGHT on a chat message to reply, swipe LEFT on a chat/email to archive/delete, or swipe horizontal tabs).",
+                inputSchema = """{"id":5,"direction":"RIGHT"}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("swipe_element", automation.swipeElementId(args.optInt("id", -1), args.optString("direction", "RIGHT")))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "drag_from_to",
+                parametersSchemaJson = """{"type":"object","properties":{"fromId":{"type":"integer","minimum":1},"toId":{"type":"integer","minimum":1}},"required":["fromId","toId"]}""",
+                purpose = "Smoothly drag from element [fromId] to element [toId] on screen.",
+                inputSchema = """{"fromId":2,"toId":8}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult("drag_from_to", automation.dragBetweenIds(args.optInt("fromId", -1), args.optInt("toId", -1)))
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "clear_text_field",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Clear all text inside the active/visible input box on screen.",
+                inputSchema = "{}",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { _, _ ->
+                    mapResult("clear_text_field", automation.clearFocusedTextField())
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
                 name = "inspect_screen",
                 parametersSchemaJson = """{"type":"object","properties":{}}""",
                 purpose = "Inspect the live UI of ANY currently open app: returns visible buttons, chats, videos, input boxes, and their exact (x, y) screen coordinates so you can tap or type accurately.",
@@ -1510,6 +1582,91 @@ object ZenithAppToolsRegistrar {
         }
     }
 
+
+
+    private fun registerZenithSystemControlTools(
+        registry: ZenithToolRegistry,
+        appContext: Context,
+        settingsRepository: SettingsRepository
+    ) {
+        registry.register(
+            RegisteredTool(
+                name = "control_zenith_system",
+                parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["get_status","show_bubble","hide_bubble","enable_search_mode","disable_search_mode","enable_deep_think","disable_deep_think","enable_continuous_voice","disable_continuous_voice","enable_elevenlabs","disable_elevenlabs","sleep_offline_standby","full_shutdown"]}},"required":["action"]}""",
+                purpose = "Full self-control over ZENITH app features & lifecycle: show/hide Floating Galaxy Bubble, toggle Search Mode or Deep Think, toggle Continuous Voice or ElevenLabs, go into silent Sleep/Offline Standby (hides bubble & stops active listening until user says wake-word Hey/Pablo/Zenith), or Full Shutdown (stops bubble and background service completely).",
+                inputSchema = """{"action":"sleep_offline_standby"}""",
+                handler = { args, _ ->
+                    val action = args.optString("action", "get_status").trim().lowercase()
+                    val msg = when (action) {
+                        "get_status" -> {
+                            val s = settingsRepository.settingsFlow.first()
+                            "Bubble=${ZenithFloatingBubbleService.isRunning.value}, WakeService=${ZenithWakeWordService.isRunning.value}, SearchMode=${ZenithLiveAgentBus.searchModeEnabled.value}, DeepThink=${ZenithLiveAgentBus.deepThinkEnabled.value}, ContinuousVoice=${s.continuousVoiceMode}, ElevenLabs=${s.elevenLabsEnabled}, Automation=${s.automationEnabled}"
+                        }
+                        "show_bubble" -> {
+                            settingsRepository.updateSettings { it.copy(floatingBubbleEnabled = true) }
+                            if (Settings.canDrawOverlays(appContext)) {
+                                ZenithFloatingBubbleService.start(appContext)
+                                "Floating Galaxy Bubble ON kar diya hai."
+                            } else "Display Over Apps permission required hai."
+                        }
+                        "hide_bubble" -> {
+                            settingsRepository.updateSettings { it.copy(floatingBubbleEnabled = false) }
+                            ZenithFloatingBubbleService.stop(appContext)
+                            ZenithLiveAgentBus.clearHud()
+                            "Floating Galaxy Bubble band kar diya hai."
+                        }
+                        "enable_search_mode" -> {
+                            ZenithLiveAgentBus.setSearchMode(true)
+                            "Live Search Mode ON kar diya hai."
+                        }
+                        "disable_search_mode" -> {
+                            ZenithLiveAgentBus.setSearchMode(false)
+                            "Live Search Mode OFF kar diya hai."
+                        }
+                        "enable_deep_think" -> {
+                            ZenithLiveAgentBus.setDeepThinkMode(true)
+                            "Deep Think Mode ON kar diya hai."
+                        }
+                        "disable_deep_think" -> {
+                            ZenithLiveAgentBus.setDeepThinkMode(false)
+                            "Deep Think Mode OFF kar diya hai."
+                        }
+                        "enable_continuous_voice" -> {
+                            settingsRepository.updateSettings { it.copy(continuousVoiceMode = true) }
+                            "Continuous Voice Mode ON kar diya hai."
+                        }
+                        "disable_continuous_voice" -> {
+                            settingsRepository.updateSettings { it.copy(continuousVoiceMode = false) }
+                            "Continuous Voice Mode OFF kar diya hai."
+                        }
+                        "enable_elevenlabs" -> {
+                            settingsRepository.updateSettings { it.copy(elevenLabsEnabled = true) }
+                            "ElevenLabs Voice ON kar diya hai."
+                        }
+                        "disable_elevenlabs" -> {
+                            settingsRepository.updateSettings { it.copy(elevenLabsEnabled = false) }
+                            "ElevenLabs Voice OFF kar diya hai."
+                        }
+                        "sleep_offline_standby" -> {
+                            ZenithFloatingBubbleService.stop(appContext)
+                            ZenithLiveAgentBus.clearHud()
+                            ZenithWakeWordService.requestPendingAction("SLEEP_STANDBY")
+                            "Bubble hata kar silent standby par ja raha hoon — jab Hey Pablo bolenge wapis aa jaunga."
+                        }
+                        "full_shutdown" -> {
+                            settingsRepository.updateSettings { it.copy(wakeWordEnabled = false) }
+                            ZenithFloatingBubbleService.stop(appContext)
+                            ZenithLiveAgentBus.clearHud()
+                            ZenithWakeWordService.requestPendingAction("FULL_SHUTDOWN")
+                            "Poora ZENITH background system aur bubble band kar raha hoon."
+                        }
+                        else -> "Unknown system action: $action"
+                    }
+                    ToolExecutionResult("control_zenith_system", ToolExecutionStatus.COMPLETED, msg)
+                }
+            )
+        )
+    }
 
     private fun registerWebSearchTools(
         registry: ZenithToolRegistry,
