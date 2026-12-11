@@ -915,8 +915,7 @@ private fun SavedProviderCard(
         if (!profile.enabled) append(" [DISABLED]")
     }
 
-    if (selectedSettingsBadge == "API") {
-GlassCard(
+    GlassCard(
         modifier = Modifier.fillMaxWidth(),
         borderColor = if (isActive) primary.copy(alpha = 0.7f) else primary.copy(alpha = 0.22f)
     ) {
@@ -1002,7 +1001,6 @@ GlassCard(
             ActionPill("DELETE", MaterialTheme.colorScheme.error, onDeleteProfile)
         }
     }
-}
 }
 
 @Composable
