@@ -10,6 +10,11 @@ import com.zenith.assistant.routines.RoutineGateway
 import com.zenith.assistant.voice.WakeWordGateway
 import com.zenith.assistant.web.ZenithWebSearchEngine
 import android.content.Context
+import android.provider.ContactsContract
+import android.net.Uri
+import android.content.Intent
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.provider.Settings
 import com.zenith.assistant.overlay.ZenithFloatingBubbleService
 import com.zenith.assistant.voice.ZenithWakeWordService
@@ -21,6 +26,7 @@ import com.zenith.assistant.agent.ConfirmationDecision
 import com.zenith.assistant.agent.ToolArgumentValidator
 import com.zenith.assistant.automation.NotificationReplyBridge
 import com.zenith.assistant.contacts.ZenithContactsManager
+import com.zenith.assistant.device.DeviceIntelligenceManager
 import com.zenith.assistant.automation.GlobalActionType
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
@@ -63,6 +69,7 @@ object ZenithAppToolsRegistrar {
         webSearchEngine: ZenithWebSearchEngine? = null,
         appContext: Context? = null,
         contactsManager: ZenithContactsManager? = null,
+        deviceIntelligence: DeviceIntelligenceManager? = null,
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
@@ -91,6 +98,8 @@ object ZenithAppToolsRegistrar {
         registerPhase5Tools(registry, routineGateway, wakeWordGateway, directCommsGateway)
         if (webSearchEngine != null) { registerWebSearchTools(registry, webSearchEngine) }
         if (appContext != null && settingsRepository != null) { registerZenithSystemControlTools(registry, appContext, settingsRepository) }
+        if (appContext != null) { registerExtraUniversalTools(registry, appContext) }
+        if (deviceIntelligence != null) { registerDeviceIntelligenceTools(registry, deviceIntelligence) }
         if (appContext != null && contactsManager != null) { registerV2AutonomousTools(registry, appContext, contactsManager) }
         if (enableNavigationTool) {
             registerNavigationTools(registry)
@@ -1125,6 +1134,27 @@ object ZenithAppToolsRegistrar {
 
         registry.register(
             RegisteredTool(
+                name = "scroll_until_found",
+                parametersSchemaJson = """{"type":"object","properties":{"target":{"type":"string","description":"Text, chat name, setting, or button to scroll and find"},"direction":{"type":"string","enum":["DOWN","UP"]},"maxSwipes":{"type":"integer","minimum":1,"maximum":10},"tapWhenFound":{"type":"boolean"}},"required":["target"]}""",
+                purpose = "UNIVERSAL AUTO-SCROLL FINDER: Scrolls any list (WhatsApp chats, Contacts, Settings, YouTube, Instagram) up to maxSwipes times until target appears (with phonetic fuzzy match), and taps it if tapWhenFound=true. Also returns the UPDATED SCREEN immediately.",
+                inputSchema = """{"target":"Rizwan","direction":"DOWN","maxSwipes":5,"tapWhenFound":true}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    mapResult(
+                        "scroll_until_found",
+                        automation.scrollUntilFound(
+                            target = args.optString("target"),
+                            direction = args.optString("direction", "DOWN"),
+                            maxSwipes = args.optInt("maxSwipes", 5),
+                            tapWhenFound = args.optBoolean("tapWhenFound", true)
+                        )
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
                 name = "find_and_tap",
                 parametersSchemaJson = """{"type":"object","properties":{"target":{"type":"string","description":"Visible chat, button, video, or menu name to tap (built-in phonetic fuzzy matching handles STT typos like Matter AI -> Meta AI)"},"preferProfile":{"type":"boolean","description":"Set true ONLY if user explicitly wants to open profile photo"}},"required":["target"]}""",
                 purpose = "FAST 1-STEP UNIVERSAL TAP: Finds and taps ANY chat, contact, video, button, or menu on the current screen in ONE call with built-in phonetic fuzzy matching (skips profile avatars automatically). ALWAYS call this immediately when user says open/tap/click something — do NOT stop to read the list!",
@@ -1742,6 +1772,203 @@ object ZenithAppToolsRegistrar {
                 handler = { _, _ ->
                     val json = AgentTaskStateTracker.state.value.toJson()
                     ToolExecutionResult("get_task_state", ToolExecutionStatus.COMPLETED, "Current task state retrieved.", json.toString())
+                }
+            )
+        )
+    }
+
+
+
+    private fun registerDeviceIntelligenceTools(
+        registry: ZenithToolRegistry,
+        dev: DeviceIntelligenceManager
+    ) {
+        registry.register(
+            RegisteredTool(
+                name = "get_storage_report",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Read real Android internal storage usage: total GB, used GB, free GB, and percentage.",
+                inputSchema = "{}",
+                handler = { _, _ ->
+                    val (msg, data) = dev.getStorageReport()
+                    ToolExecutionResult("get_storage_report", ToolExecutionStatus.COMPLETED, msg, data.toString())
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "get_network_status",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Check live internet connectivity and active transport (Wi-Fi, Mobile Data, or Offline).",
+                inputSchema = "{}",
+                handler = { _, _ ->
+                    val (msg, data) = dev.getNetworkStatus()
+                    ToolExecutionResult("get_network_status", ToolExecutionStatus.COMPLETED, msg, data.toString())
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "get_media_summary",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Count photos and videos stored on the device via MediaStore.",
+                inputSchema = "{}",
+                permissionRequirement = "Photos & Videos permission",
+                handler = { _, _ ->
+                    val (msg, data) = dev.getMediaSummary()
+                    val ok = !data.optBoolean("requiresPermission", false)
+                    ToolExecutionResult("get_media_summary", if (ok) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, msg, data.toString())
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "open_power_menu",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Open the Android Power Menu dialog (Android OS does not allow third-party apps to force shutdown/reboot directly).",
+                inputSchema = "{}",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { _, _ ->
+                    val res = com.zenith.assistant.automation.ZenithAccessibilityService.instance?.openPowerDialog()
+                        ?: com.zenith.assistant.automation.AutomationActionResult(false, message = "ZENITH Accessibility Service is not enabled.")
+                    ToolExecutionResult("open_power_menu", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message)
+                }
+            )
+        )
+    }
+
+    private fun registerExtraUniversalTools(
+        registry: ZenithToolRegistry,
+        appContext: Context
+    ) {
+        registry.register(
+            RegisteredTool(
+                name = "read_clipboard",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Read the latest copied text from the Android system clipboard.",
+                inputSchema = "{}",
+                handler = { _, _ ->
+                    val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip
+                    val txt = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(appContext)?.toString().orEmpty() else ""
+                    if (txt.isNotBlank()) ToolExecutionResult("read_clipboard", ToolExecutionStatus.COMPLETED, "Clipboard text: ${txt.take(300)}", txt)
+                    else ToolExecutionResult("read_clipboard", ToolExecutionStatus.COMPLETED, "Clipboard is empty or restricted in background.")
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "write_clipboard",
+                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
+                purpose = "Copy any text into the Android system clipboard so it can be pasted anywhere.",
+                inputSchema = """{"text":"Assalam o Alaikum"}""",
+                handler = { args, _ ->
+                    val text = args.optString("text")
+                    val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("ZENITH", text))
+                    ToolExecutionResult("write_clipboard", ToolExecutionStatus.COMPLETED, "Copied text to clipboard.")
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "open_url",
+                parametersSchemaJson = """{"type":"object","properties":{"url":{"type":"string","description":"Full https:// URL, YouTube link, Google Maps link, or https://wa.me/92300... direct WhatsApp link"}},"required":["url"]}""",
+                purpose = "Open any URL, webpage, YouTube video, Google Maps location, or direct WhatsApp phone link (https://wa.me/923001234567) via Android ACTION_VIEW.",
+                inputSchema = """{"url":"https://wa.me/923001234567"}""",
+                handler = { args, _ ->
+                    val raw = args.optString("url").trim()
+                    val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+                    val res = runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        appContext.startActivity(intent)
+                        "Opened $url."
+                    }.getOrElse { "Could not open URL: ${it.localizedMessage}" }
+                    ToolExecutionResult("open_url", if (res.startsWith("Opened")) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res)
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "share_text",
+                parametersSchemaJson = """{"type":"object","properties":{"text":{"type":"string"},"title":{"type":"string"}},"required":["text"]}""",
+                purpose = "Open the Android Share Sheet to share text/links/summaries to any installed app.",
+                inputSchema = """{"text":"Check this out","title":"Share via ZENITH"}""",
+                handler = { args, _ ->
+                    val text = args.optString("text")
+                    val title = args.optString("title", "Share via ZENITH")
+                    val ok = runCatching {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        val chooser = Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        appContext.startActivity(chooser)
+                        true
+                    }.getOrDefault(false)
+                    ToolExecutionResult("share_text", if (ok) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, if (ok) "Opened Share Sheet." else "Failed to open Share Sheet.")
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "open_android_settings",
+                parametersSchemaJson = """{"type":"object","properties":{"panel":{"type":"string","enum":["wifi","bluetooth","display","sound","battery","apps","accessibility","notifications","storage","location","date","main"]}},"required":["panel"]}""",
+                purpose = "Jump directly to any Android system settings panel (wifi, bluetooth, display, sound, battery, apps, accessibility, notifications, storage, location, date, main).",
+                inputSchema = """{"panel":"wifi"}""",
+                handler = { args, _ ->
+                    val panel = args.optString("panel", "main").lowercase()
+                    val action = when (panel) {
+                        "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                        "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                        "display" -> Settings.ACTION_DISPLAY_SETTINGS
+                        "sound" -> Settings.ACTION_SOUND_SETTINGS
+                        "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+                        "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+                        "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+                        "notifications" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                        "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+                        "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                        "date" -> Settings.ACTION_DATE_SETTINGS
+                        else -> Settings.ACTION_SETTINGS
+                    }
+                    val ok = runCatching {
+                        appContext.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        true
+                    }.getOrDefault(false)
+                    ToolExecutionResult("open_android_settings", if (ok) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, if (ok) "Opened Android $panel settings." else "Could not open $panel settings.")
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "open_insert_contact_screen",
+                parametersSchemaJson = """{"type":"object","properties":{"name":{"type":"string"},"phone":{"type":"string"},"email":{"type":"string"}}}""",
+                purpose = "Open the native Android Add New Contact window directly on screen (optionally pre-filled with name/phone/email) so the user can visually see it and confirm/save.",
+                inputSchema = """{"name":"Ahmed","phone":"+923001234567"}""",
+                handler = { args, _ ->
+                    val name = args.optString("name", "").trim()
+                    val phone = args.optString("phone", "").trim()
+                    val email = args.optString("email", "").trim()
+                    val ok = runCatching {
+                        val intent = Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (name.isNotEmpty()) putExtra(ContactsContract.Intents.Insert.NAME, name)
+                            if (phone.isNotEmpty()) putExtra(ContactsContract.Intents.Insert.PHONE, phone)
+                            if (email.isNotEmpty()) putExtra(ContactsContract.Intents.Insert.EMAIL, email)
+                        }
+                        appContext.startActivity(intent)
+                        true
+                    }.getOrDefault(false)
+                    ToolExecutionResult("open_insert_contact_screen", if (ok) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, if (ok) "Opened native Add Contact window on screen." else "Could not open Add Contact screen.")
                 }
             )
         )

@@ -1332,11 +1332,11 @@ private fun VipAutomationAndWakeHub(
                         )
                     }
                 )
+                val notifReady = androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
                 VipPermissionRow(
                     title = "Notification Access",
-                    subtitle = "Read incoming WhatsApp & app notifications",
-                    granted = false,
-                    customBadge = "OPEN",
+                    subtitle = "Read & reply to incoming WhatsApp & app notifications",
+                    granted = notifReady,
                     onOpen = {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }

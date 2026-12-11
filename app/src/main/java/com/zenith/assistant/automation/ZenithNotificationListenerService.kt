@@ -2,15 +2,19 @@ package com.zenith.assistant.automation
 
 import android.app.Notification
 import android.service.notification.NotificationListenerService
+import com.zenith.assistant.automation.NotificationReplyBridge
 
 class ZenithNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
+        NotificationReplyBridge.isListenerConnected = true
         super.onListenerConnected()
         instance = this
     }
 
     override fun onListenerDisconnected() {
+        NotificationReplyBridge.isListenerConnected = false
+        NotificationReplyBridge.clearAll()
         if (instance === this) instance = null
         super.onListenerDisconnected()
     }

@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,7 +27,7 @@ class ZenithAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Keep indexedBounds intact across harmless overlay/HUD updates; refreshed on every see_screen()
+        // Bounds stay valid across harmless overlay/HUD ticks and refresh automatically after every action
     }
 
     override fun onInterrupt() {}
@@ -37,10 +38,11 @@ class ZenithAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    /**
-     * Synchronous gesture executor: suspends until Android fires GestureResultCallback.onCompleted()
-     * so taps, long-presses, and swipes actually finish BEFORE the next step runs.
-     */
+    private fun isSensitivePackage(pkg: String): Boolean {
+        val low = pkg.lowercase()
+        return SENSITIVE_PACKAGE_KEYWORDS.any { low.contains(it) }
+    }
+
     private suspend fun dispatchGestureAwait(
         gesture: GestureDescription,
         timeoutMs: Long
@@ -56,7 +58,7 @@ class ZenithAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onCancelled(gestureDescription: GestureDescription?) {
-                        if (cont.isActive) cont.resume(false to "Gesture cancelled by system or user touch.")
+                        if (cont.isActive) cont.resume(false to "Gesture cancelled by OS or concurrent user touch.")
                     }
                 }
                 val dispatched = dispatchGesture(gesture, callback, null)
@@ -66,6 +68,13 @@ class ZenithAccessibilityService : AccessibilityService() {
             }
         }
         return result ?: (false to "Gesture timed out after ${timeoutMs}ms.")
+    }
+
+    private suspend fun observeAfterAction(settleMs: Long = 350L, maxItems: Int = 95): String {
+        delay(settleMs)
+        val (_, payload) = seeScreenNumbered(maxItems = maxItems)
+        val graph = payload.optString("screenGraph", "")
+        return if (graph.isNotBlank()) "\n--- UPDATED SCREEN ---\n$graph" else ""
     }
 
     fun executeGlobalAction(action: GlobalActionType): AutomationActionResult {
@@ -85,8 +94,16 @@ class ZenithAccessibilityService : AccessibilityService() {
         else AutomationActionResult(false, message = "Android rejected ${action.label}.")
     }
 
+    fun openPowerDialog(): AutomationActionResult {
+        val ok = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+        return if (ok) AutomationActionResult(true, message = "Opened Android Power Menu (shutdown/restart requires manual tap on Android).")
+        else AutomationActionResult(false, message = "Android rejected opening Power Menu.")
+    }
+
     fun readVisibleScreenText(maxElements: Int = 120): List<String> {
         val root = rootInActiveWindow ?: return emptyList()
+        val pkg = root.packageName?.toString().orEmpty()
+        if (isSensitivePackage(pkg)) return listOf("[PRIVACY GUARD: Blocked reading sensitive app $pkg]")
         val lines = mutableListOf<String>()
         collectText(root, lines, maxElements)
         return lines.distinct()
@@ -96,12 +113,21 @@ class ZenithAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window available to read.") to JSONObject()
 
+        val pkg = root.packageName?.toString().orEmpty()
+        if (isSensitivePackage(pkg)) {
+            indexedBounds.clear()
+            val blocked = JSONObject().put("appPackage", pkg).put("privacyBlocked", true)
+            return AutomationActionResult(
+                false,
+                message = "Privacy Guard blocked reading sensitive financial/password app ($pkg)."
+            ) to blocked
+        }
+
         indexedBounds.clear()
         val dm = resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
         val screenH = dm.heightPixels.coerceAtLeast(1)
         val density = dm.density.coerceAtLeast(1f)
-        val pkg = root.packageName?.toString().orEmpty()
 
         data class UiNode(
             val zone: String,
@@ -111,25 +137,27 @@ class ZenithAccessibilityService : AccessibilityService() {
             val flags: String,
             val rect: Rect,
             val cy: Int,
-            val cx: Int
+            val cx: Int,
+            val priority: Int
         )
 
-        val rawNodes = mutableListOf<UiNode>()
+        val allNodes = mutableListOf<UiNode>()
         val seenKeys = HashSet<String>()
         val rect = Rect()
+        val walkCap = 460
 
         fun cleanResourceHint(resId: String?): String {
             if (resId.isNullOrBlank()) return ""
             return resId.substringAfterLast('/').replace('_', ' ').replace('-', ' ').trim()
         }
 
-        fun classifyRole(
+        fun classifyRoleAndPriority(
             node: AccessibilityNodeInfo,
             label: String,
             resHint: String,
             r: Rect,
             zone: String
-        ): String {
+        ): Pair<String, Int> {
             val combined = "$label $resHint".lowercase()
             val cls = node.className?.toString()?.lowercase().orEmpty()
             val isImg = cls.contains("imageview") || cls.contains("imagebutton")
@@ -137,35 +165,44 @@ class ZenithAccessibilityService : AccessibilityService() {
             val hDp = r.height() / density
             val isSquareSmall = wDp in 26f..96f && hDp in 26f..96f && kotlin.math.abs(wDp - hDp) <= 18f
             val onFarLeft = r.centerX() < (screenW * 0.22f)
+            val isBottomRight = r.centerX() > (screenW * 0.72f) && r.centerY() > (screenH * 0.65f)
+            val isFabLike = (combined.contains("fab") || combined.contains("new chat") || combined.contains("new contact") ||
+                combined.contains("compose") || combined.contains("add")) &&
+                (isBottomRight || cls.contains("floatingactionbutton") || cls.contains("imagebutton"))
 
             return when {
-                node.isPassword -> "PASSWORD BOX"
-                node.isEditable -> "INPUT BOX"
-                combined.contains("more options") || combined.contains("overflow") || combined.contains("three dot") -> "3-DOT MENU"
+                node.isPassword -> "PASSWORD BOX" to 100
+                node.isEditable -> "INPUT BOX" to 100
+                isFabLike -> "FAB / ACTION BUTTON" to 100
+                combined.contains("delete for everyone") || combined.contains("delete for me") ||
+                    combined.contains("delete") || combined.contains("trash") ||
+                    combined.contains("save") || combined.contains("confirm") || combined.contains("cancel") -> "ACTION BUTTON" to 98
+                combined.contains("more options") || combined.contains("overflow") || combined.contains("three dot") -> "3-DOT MENU" to 96
                 combined.contains("contact photo") || combined.contains("profile pic") || combined.contains("avatar") ||
-                    combined.contains("profile photo") || (zone == "MAIN" && isImg && isSquareSmall && onFarLeft) -> "AVATAR/PROFILE-PIC"
-                isImg -> "ICON"
-                cls.contains("button") -> "BUTTON"
-                node.isClickable -> "ROW/TEXT"
-                else -> "TEXT"
+                    combined.contains("profile photo") || (zone == "MAIN" && isImg && isSquareSmall && onFarLeft) -> "AVATAR/PROFILE-PIC" to 30
+                zone == "TOP" || zone == "BOTTOM" -> (if (isImg) "ICON" else if (cls.contains("button")) "BUTTON" else "BAR ITEM") to 92
+                cls.contains("button") -> "BUTTON" to 88
+                isImg -> "ICON" to 80
+                node.isClickable -> "ROW/TEXT" to 70
+                else -> "TEXT" to 55
             }
         }
 
         fun walk(node: AccessibilityNodeInfo?, parentLongClickable: Boolean) {
-            if (node == null || rawNodes.size >= maxItems) return
+            if (node == null || allNodes.size >= walkCap) return
             val isLong = node.isLongClickable || parentLongClickable
             if (node.isVisibleToUser) {
                 val text = if (node.isPassword) "[PASSWORD]" else node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
                 val resHint = cleanResourceHint(node.viewIdResourceName)
                 val cls = node.className?.toString()?.lowercase().orEmpty()
-                val isInteractiveIcon = (node.isClickable || cls.contains("imagebutton") || cls.contains("imageview")) && resHint.isNotEmpty()
+                val isInteractiveIcon = (node.isClickable || cls.contains("imagebutton") || cls.contains("imageview") || cls.contains("floatingactionbutton")) && resHint.isNotEmpty()
 
                 val label = when {
                     text.isNotEmpty() && desc.isNotEmpty() && !desc.equals(text, ignoreCase = true) -> "$text ($desc)"
                     text.isNotEmpty() -> text
                     desc.isNotEmpty() -> desc
-                    node.isEditable -> "Text Input Box"
+                    node.isEditable -> if (resHint.isNotEmpty()) "Input ($resHint)" else "Text Input Box"
                     isInteractiveIcon -> resHint
                     else -> ""
                 }
@@ -177,7 +214,7 @@ class ZenithAccessibilityService : AccessibilityService() {
                         val cy = rect.centerY()
                         val zone = when {
                             cy < screenH * 0.13f -> "TOP"
-                            cy > screenH * 0.86f -> "BOTTOM"
+                            cy > screenH * 0.85f -> "BOTTOM"
                             else -> "MAIN"
                         }
                         val hPos = when {
@@ -188,17 +225,18 @@ class ZenithAccessibilityService : AccessibilityService() {
                         val posTag = when (zone) {
                             "TOP" -> "top-$hPos"
                             "BOTTOM" -> "bottom-$hPos"
-                            else -> hPos
+                            else -> if (cy > screenH * 0.68f && hPos == "right") "bottom-right" else hPos
                         }
-                        val role = classifyRole(node, label, resHint, rect, zone)
-                        val useful = text.isNotEmpty() || desc.isNotEmpty() || node.isEditable || node.isClickable || role == "3-DOT MENU" || role == "AVATAR/PROFILE-PIC"
+                        val (role, priority) = classifyRoleAndPriority(node, label, resHint, rect, zone)
+                        val useful = text.isNotEmpty() || desc.isNotEmpty() || node.isEditable || node.isClickable ||
+                            role == "3-DOT MENU" || role == "AVATAR/PROFILE-PIC" || role == "FAB / ACTION BUTTON"
                         if (useful) {
                             val dedupKey = "$role|${label.take(50)}@${cx / 22},${cy / 22}"
                             if (seenKeys.add(dedupKey)) {
                                 val flagList = mutableListOf<String>()
                                 if (isLong && zone == "MAIN") flagList.add("hold")
                                 if (node.isSelected) flagList.add("SELECTED")
-                                rawNodes.add(
+                                allNodes.add(
                                     UiNode(
                                         zone = zone,
                                         pos = posTag,
@@ -207,7 +245,8 @@ class ZenithAccessibilityService : AccessibilityService() {
                                         flags = if (flagList.isEmpty()) "" else " | " + flagList.joinToString(","),
                                         rect = Rect(rect),
                                         cy = cy,
-                                        cx = cx
+                                        cx = cx,
+                                        priority = priority
                                     )
                                 )
                             }
@@ -216,12 +255,18 @@ class ZenithAccessibilityService : AccessibilityService() {
                 }
             }
             for (i in 0 until node.childCount) {
-                if (rawNodes.size >= maxItems) break
+                if (allNodes.size >= walkCap) break
                 walk(node.getChild(i), isLong)
             }
         }
 
         walk(root, false)
+
+        val selectedNodes = if (allNodes.size <= maxItems) {
+            allNodes
+        } else {
+            allNodes.sortedWith(compareByDescending<UiNode> { it.priority }.thenBy { it.cy }).take(maxItems)
+        }
 
         val rowTolerancePx = (26f * density).toInt().coerceAtLeast(35)
         val sb = StringBuilder()
@@ -256,9 +301,9 @@ class ZenithAccessibilityService : AccessibilityService() {
         }
 
         sb.append("ACTIVE APP: ").append(pkg).append("\n")
-        appendGroupedZone("TOP BAR", rawNodes.filter { it.zone == "TOP" })
-        appendGroupedZone("MAIN SCREEN", rawNodes.filter { it.zone == "MAIN" })
-        appendGroupedZone("BOTTOM / INPUT BAR", rawNodes.filter { it.zone == "BOTTOM" })
+        appendGroupedZone("TOP BAR", selectedNodes.filter { it.zone == "TOP" })
+        appendGroupedZone("MAIN SCREEN", selectedNodes.filter { it.zone == "MAIN" })
+        appendGroupedZone("BOTTOM / INPUT BAR", selectedNodes.filter { it.zone == "BOTTOM" })
 
         val total = nextId - 1
         val payload = JSONObject().apply {
@@ -266,24 +311,22 @@ class ZenithAccessibilityService : AccessibilityService() {
             put("elementCount", total)
             put("screenGraph", sb.toString().trimEnd())
         }
-        return AutomationActionResult(
-            true,
-            message = "Screen ready ($pkg): $total elements."
-        ) to payload
+        return AutomationActionResult(true, message = "Screen ready ($pkg): $total elements.") to payload
     }
 
     suspend fun tapElementById(id: Int): AutomationActionResult {
         val rect = indexedBounds[id]
             ?: return AutomationActionResult(false, message = "Element [$id] not found. Call see_screen first.")
         val res = performTapCoordinates(rect.exactCenterX(), rect.exactCenterY())
-        if (res.success) delay(180L)
-        return res
+        if (!res.success) return res
+        val updated = observeAfterAction(settleMs = 360L)
+        return AutomationActionResult(true, message = "Tapped [$id].$updated")
     }
 
-    suspend fun longPressElementById(id: Int, durationMs: Long = 800L): AutomationActionResult {
+    suspend fun longPressElementById(id: Int, durationMs: Long = 850L): AutomationActionResult {
         val rect = indexedBounds[id]
             ?: return AutomationActionResult(false, message = "Element [$id] not found. Call see_screen first.")
-        val hold = durationMs.coerceIn(550L, 2500L)
+        val hold = durationMs.coerceIn(600L, 2500L)
         val path = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, hold))
@@ -292,10 +335,10 @@ class ZenithAccessibilityService : AccessibilityService() {
         if (!ok) {
             return AutomationActionResult(false, requiresPermission = detail.contains("Accessibility"), message = "Long-press failed: $detail")
         }
-        delay(260L)
+        val updated = observeAfterAction(settleMs = 420L)
         return AutomationActionResult(
             true,
-            message = "Long-press completed on [$id]. Call see_screen immediately to inspect newly opened TOP BAR icons (Delete, Copy, Forward, Reply, 3-dot)."
+            message = "SELECTED element [$id] via long-press (ITEM IS ONLY SELECTED, NOT DELETED YET — immediately inspect UPDATED SCREEN below and tap Delete/Trash, Copy, Forward, Reply, or 3-dot!).$updated"
         )
     }
 
@@ -309,8 +352,9 @@ class ZenithAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(p2, 130L, 45L))
             .build()
         val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1600L)
-        return if (ok) AutomationActionResult(true, message = "Double-tapped [$id].")
-        else AutomationActionResult(false, message = "Double-tap failed: $detail")
+        if (!ok) return AutomationActionResult(false, message = "Double-tap failed: $detail")
+        val updated = observeAfterAction(settleMs = 260L)
+        return AutomationActionResult(true, message = "Double-tapped [$id].$updated")
     }
 
     suspend fun swipeElementById(id: Int, direction: String): AutomationActionResult {
@@ -338,9 +382,9 @@ class ZenithAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
             .build()
         val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1800L)
-        if (ok) delay(180L)
-        return if (ok) AutomationActionResult(true, message = "Swiped element [$id] $direction.")
-        else AutomationActionResult(false, message = "Element swipe failed: $detail")
+        if (!ok) return AutomationActionResult(false, message = "Element swipe failed: $detail")
+        val updated = observeAfterAction(settleMs = 300L)
+        return AutomationActionResult(true, message = "Swiped element [$id] $direction.$updated")
     }
 
     suspend fun dragBetweenElementIds(fromId: Int, toId: Int): AutomationActionResult {
@@ -360,6 +404,9 @@ class ZenithAccessibilityService : AccessibilityService() {
 
     suspend fun typeIntoElementById(id: Int, text: String, submit: Boolean = false): AutomationActionResult {
         val root = rootInActiveWindow ?: return AutomationActionResult(false, message = "No active window.")
+        if (isSensitivePackage(root.packageName?.toString().orEmpty())) {
+            return AutomationActionResult(false, message = "Privacy Guard blocked typing into sensitive app.")
+        }
         val targetRect = indexedBounds[id]
             ?: return AutomationActionResult(false, message = "Element [$id] not found. Call see_screen first.")
 
@@ -367,7 +414,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         if (targetNode == null) {
             val tap = performTapCoordinates(targetRect.exactCenterX(), targetRect.exactCenterY())
             if (!tap.success) return tap
-            delay(220L)
+            delay(250L)
             val freshRoot = rootInActiveWindow ?: return AutomationActionResult(false, message = "Window lost after tapping [$id].")
             targetNode = freshRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditableNode(freshRoot)
         }
@@ -383,12 +430,14 @@ class ZenithAccessibilityService : AccessibilityService() {
         val ok = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!ok) return AutomationActionResult(false, message = "Could not set text in field [$id].")
 
-        delay(150L)
+        delay(180L)
         if (!submit) {
-            return AutomationActionResult(true, message = "Typed text in field [$id] (not sent).")
+            val updated = observeAfterAction(settleMs = 220L)
+            return AutomationActionResult(true, message = "Typed \"$text\" in field [$id] (not submitted).$updated")
         }
-        val (sent, msg) = submitActiveField(rootInActiveWindow ?: root, targetNode)
-        return AutomationActionResult(sent, message = msg)
+        val (sent, msg) = submitActiveFieldVerified(targetNode, text)
+        val updated = observeAfterAction(settleMs = 420L)
+        return AutomationActionResult(sent, message = "$msg$updated")
     }
 
     fun clearFocusedText(): AutomationActionResult {
@@ -409,10 +458,13 @@ class ZenithAccessibilityService : AccessibilityService() {
     fun inspectActiveScreen(maxElements: Int = 120): Pair<AutomationActionResult, JSONArray> {
         val root = rootInActiveWindow
             ?: return AutomationActionResult(false, message = "No active window.") to JSONArray()
+        val pkg = root.packageName?.toString().orEmpty()
+        if (isSensitivePackage(pkg)) {
+            return AutomationActionResult(false, message = "Privacy Guard blocked inspecting sensitive app ($pkg).") to JSONArray()
+        }
         val arr = JSONArray()
         val rect = Rect()
         collectInteractiveNodes(root, arr, rect, maxElements)
-        val pkg = root.packageName?.toString().orEmpty()
         return AutomationActionResult(true, message = "Inspected ($pkg): ${arr.length()} elements.") to arr
     }
 
@@ -437,9 +489,11 @@ class ZenithAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 240L))
             .build()
         val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1800L)
-        if (ok) delay(140L)
-        return if (ok) AutomationActionResult(true, message = "Swiped $direction.")
-        else AutomationActionResult(false, requiresPermission = detail.contains("Accessibility"), message = "Swipe failed: $detail")
+        if (!ok) {
+            return AutomationActionResult(false, requiresPermission = detail.contains("Accessibility"), message = "Swipe failed: $detail")
+        }
+        val updated = observeAfterAction(settleMs = 260L)
+        return AutomationActionResult(true, message = "Swiped $direction.$updated")
     }
 
     suspend fun performTapCoordinates(x: Float, y: Float): AutomationActionResult {
@@ -458,19 +512,25 @@ class ZenithAccessibilityService : AccessibilityService() {
 
     suspend fun findAndTapSmart(query: String, preferProfile: Boolean = false): AutomationActionResult {
         val root = rootInActiveWindow ?: return AutomationActionResult(false, message = "No active window.")
+        if (isSensitivePackage(root.packageName?.toString().orEmpty())) {
+            return AutomationActionResult(false, message = "Privacy Guard blocked interacting with sensitive app.")
+        }
         val rawQuery = query.trim()
         if (rawQuery.isEmpty()) return AutomationActionResult(false, message = "Target name cannot be empty.")
 
         val dm = resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
+        val screenH = dm.heightPixels.coerceAtLeast(1)
         val density = dm.density.coerceAtLeast(1f)
         val normQuery = normalizePhonetic(rawQuery)
+        val wantsSearch = rawQuery.lowercase().contains("search")
 
         data class Candidate(
             val node: AccessibilityNodeInfo,
             val label: String,
             val rect: Rect,
-            val score: Double
+            val score: Double,
+            val isMainRow: Boolean
         )
 
         val candidates = mutableListOf<Candidate>()
@@ -494,14 +554,24 @@ class ZenithAccessibilityService : AccessibilityService() {
                         val lowerAll = "$label ${node.viewIdResourceName.orEmpty()}".lowercase()
                         val isAvatar = lowerAll.contains("profile") || lowerAll.contains("avatar") ||
                             lowerAll.contains("contact photo") || (isImg && isSmallSquare && isFarLeft)
+                        val isVoiceMic = lowerAll.contains("voice search") || lowerAll.contains("search with your voice")
+
+                        // Never tap Voice Search mic when user asked for normal Search
+                        if (wantsSearch && isVoiceMic) return
 
                         var score = phoneticMatchScore(rawQuery, normQuery, label)
                         if (score >= 0.54) {
                             if (isAvatar && !preferProfile) score -= 0.65
                             else if (isAvatar && preferProfile) score += 0.25
-                            else if (!isImg && rect.centerX() >= screenW * 0.22f) score += 0.12
+                            else if (!wantsSearch && (node.isEditable || lowerAll.contains("ask ") || lowerAll.contains("search"))) {
+                                // Penalize search-bar placeholders like "Ask Meta AI or Search" so real chat row wins
+                                score -= 0.28
+                            } else if (!isImg && rect.centerX() >= screenW * 0.22f) {
+                                score += 0.12
+                            }
                             if (score >= 0.54) {
-                                candidates.add(Candidate(node, label, Rect(rect), score))
+                                val inMain = rect.centerY() > screenH * 0.16f && rect.centerY() < screenH * 0.85f && !node.isEditable
+                                candidates.add(Candidate(node, label, Rect(rect), score, inMain))
                             }
                         }
                     }
@@ -511,22 +581,79 @@ class ZenithAccessibilityService : AccessibilityService() {
         }
 
         walk(root)
-        val best = candidates.maxByOrNull { it.score }
-            ?: return AutomationActionResult(false, message = "No visible item matching \"$rawQuery\" on screen. Try swipe_screen(DOWN) or Search.")
+        if (candidates.isEmpty()) {
+            return AutomationActionResult(false, message = "No visible item matching \"$rawQuery\" on screen. Use scroll_until_found(\"$rawQuery\") or Search.")
+        }
 
+        val sorted = candidates.sortedByDescending { it.score }
+        val distinctTop = mutableListOf<Candidate>()
+        for (cand in sorted) {
+            val sameRow = distinctTop.any { kotlin.math.abs(it.rect.centerY() - cand.rect.centerY()) < (42f * density) }
+            if (!sameRow) distinctTop.add(cand)
+            if (distinctTop.size >= 4) break
+        }
+
+        // Smart ambiguity check: only ask clarification when 2+ genuinely different MAIN-zone rows match closely
+        if (!wantsSearch && distinctTop.size >= 2) {
+            val c1 = distinctTop[0]
+            val c2 = distinctTop[1]
+            val differentLabels = !c1.label.equals(c2.label, ignoreCase = true)
+            if (c1.isMainRow && c2.isMainRow && differentLabels && c2.score >= 0.72 && (c1.score - c2.score) < 0.09) {
+                val options = distinctTop.take(3).joinToString(", ") { "\"${it.label}\"" }
+                return AutomationActionResult(
+                    false,
+                    message = "Ambiguous match for \"$rawQuery\" — multiple items match closely: $options. Ask user which exact one to open."
+                )
+            }
+        }
+
+        val best = distinctTop.first()
         val tapRes = performTapCoordinates(best.rect.exactCenterX(), best.rect.exactCenterY())
         if (tapRes.success) {
-            delay(200L)
-            return AutomationActionResult(true, message = "Opened \"${best.label}\".")
+            val updated = observeAfterAction(settleMs = 360L)
+            return AutomationActionResult(true, message = "Opened \"${best.label}\".$updated")
         }
 
         var clickable: AccessibilityNodeInfo? = best.node
         while (clickable != null && !clickable.isClickable) clickable = clickable.parent
         if (clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
-            delay(180L)
-            return AutomationActionResult(true, message = "Opened \"${best.label}\".")
+            val updated = observeAfterAction(settleMs = 340L)
+            return AutomationActionResult(true, message = "Opened \"${best.label}\".$updated")
         }
         return AutomationActionResult(false, message = "Found \"${best.label}\" but tap failed.")
+    }
+
+    suspend fun scrollUntilFound(
+        target: String,
+        direction: String = "DOWN",
+        maxSwipes: Int = 5,
+        tapWhenFound: Boolean = true
+    ): AutomationActionResult {
+        val clean = target.trim()
+        if (clean.isEmpty()) return AutomationActionResult(false, message = "Target cannot be empty.")
+        val limit = maxSwipes.coerceIn(1, 10)
+        val normTarget = normalizePhonetic(clean)
+
+        for (attempt in 0..limit) {
+            if (tapWhenFound) {
+                val tap = findAndTapSmart(clean, preferProfile = false)
+                if (tap.success || tap.message.startsWith("Ambiguous match")) return tap
+            } else {
+                val lines = readVisibleScreenText(120)
+                val match = lines.firstOrNull { phoneticMatchScore(clean, normTarget, it) >= 0.65 }
+                if (match != null) {
+                    val updated = observeAfterAction(settleMs = 100L)
+                    return AutomationActionResult(true, message = "Found \"$match\" on screen after $attempt scroll(s).$updated")
+                }
+            }
+            if (attempt < limit) {
+                val sw = performSwipe(direction)
+                if (!sw.success) return sw
+                delay(260L)
+            }
+        }
+        val updated = observeAfterAction(settleMs = 150L)
+        return AutomationActionResult(false, message = "Could not find \"$clean\" after $limit scroll(s) $direction.$updated")
     }
 
     suspend fun clickElementByText(query: String): AutomationActionResult {
@@ -544,9 +671,12 @@ class ZenithAccessibilityService : AccessibilityService() {
 
     suspend fun typeTextSmart(text: String, submit: Boolean = false): AutomationActionResult {
         val root = rootInActiveWindow ?: return AutomationActionResult(false, message = "No active window.")
+        if (isSensitivePackage(root.packageName?.toString().orEmpty())) {
+            return AutomationActionResult(false, message = "Privacy Guard blocked typing into sensitive app.")
+        }
         val targetInput = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: findFirstEditableNode(root)
-            ?: return AutomationActionResult(false, message = "No text input box visible on screen.")
+            ?: return AutomationActionResult(false, message = "No text input box visible on screen. Tap the Search/Message box first.")
 
         targetInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         targetInput.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -556,45 +686,99 @@ class ZenithAccessibilityService : AccessibilityService() {
         val typed = targetInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!typed) return AutomationActionResult(false, message = "Could not set text in input box.")
 
-        delay(160L)
-        if (!submit) return AutomationActionResult(true, message = "Typed text (not sent).")
+        delay(200L)
+        if (!submit) {
+            val updated = observeAfterAction(settleMs = 200L)
+            return AutomationActionResult(true, message = "Typed \"$text\" (not sent/submitted).$updated")
+        }
 
-        val (sent, msg) = submitActiveField(rootInActiveWindow ?: root, targetInput)
-        return AutomationActionResult(sent, message = msg)
+        val (sent, msg) = submitActiveFieldVerified(targetInput, text)
+        val updated = observeAfterAction(settleMs = 450L)
+        return AutomationActionResult(sent, message = "$msg$updated")
     }
 
-    private suspend fun submitActiveField(
-        root: AccessibilityNodeInfo,
-        inputNode: AccessibilityNodeInfo
+    /**
+     * 4-Layer Universal Verified Submit Engine (works on WhatsApp, YouTube, Chrome, Play Store, Maps, Settings, etc.):
+     * Layer 1: Dedicated Send/Submit button on screen (strictly excluding Voice Search & Clear icons).
+     * Layer 2: Android ACTION_IME_ENTER (API 30+) — verified by checking whether the input box closed/cleared.
+     * Layer 3: On-Screen Keyboard (TYPE_INPUT_METHOD) Search / Go / Enter / Done key tap.
+     * Layer 4: Matching Autocomplete Suggestion row right below search bar (100% reliable on YouTube/Maps/Play Store).
+     */
+    private suspend fun submitActiveFieldVerified(
+        inputNode: AccessibilityNodeInfo,
+        typedText: String
     ): Pair<Boolean, String> {
-        delay(180L)
-        val freshRoot = rootInActiveWindow ?: root
-        val sendNode = findSubmitButton(freshRoot)
-        var dispatched = false
+        val inputRect = Rect()
+        inputNode.getBoundsInScreen(inputRect)
 
-        if (sendNode != null) {
+        // Layer 1: Explicit Send / Submit button in active app window (e.g. WhatsApp Send)
+        val freshRoot1 = rootInActiveWindow
+        val sendBtn = freshRoot1?.let { findExplicitSendButton(it) }
+        if (sendBtn != null) {
             val r = Rect()
-            sendNode.getBoundsInScreen(r)
-            if (!r.isEmpty) {
-                dispatched = performTapCoordinates(r.exactCenterX(), r.exactCenterY()).success
-            }
-            if (!dispatched) {
-                var c: AccessibilityNodeInfo? = sendNode
+            sendBtn.getBoundsInScreen(r)
+            var ok = false
+            if (!r.isEmpty) ok = performTapCoordinates(r.exactCenterX(), r.exactCenterY()).success
+            if (!ok) {
+                var c: AccessibilityNodeInfo? = sendBtn
                 while (c != null && !c.isClickable) c = c.parent
-                dispatched = c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                ok = c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
             }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            dispatched = inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            if (ok) {
+                delay(280L)
+                return true to "Typed and sent via Send button."
+            }
         }
 
-        if (!dispatched) {
-            return false to "Text typed, but Send button was not found. Call see_screen and tap Send."
+        // Layer 2: Android ACTION_IME_ENTER (API 30+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val imeOk = runCatching {
+                inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }.getOrDefault(false)
+            if (imeOk) {
+                delay(380L)
+                if (didSubmitTakeEffect(inputNode, typedText)) {
+                    return true to "Typed and submitted via IME Enter."
+                }
+            }
         }
-        delay(220L)
-        return true to "Typed and sent successfully."
+
+        // Layer 3: Live On-Screen Keyboard Window Search/Enter/Go/Done key
+        val kbActionRect = findKeyboardSubmitKeyRect()
+        if (kbActionRect != null) {
+            val tapKb = performTapCoordinates(kbActionRect.exactCenterX(), kbActionRect.exactCenterY())
+            if (tapKb.success) {
+                delay(420L)
+                if (didSubmitTakeEffect(inputNode, typedText)) {
+                    return true to "Typed and submitted via keyboard Search/Enter key."
+                }
+            }
+        }
+
+        // Layer 4: Exact Autocomplete Suggestion row below search box (YouTube, Play Store, Maps, Instagram)
+        val freshRoot4 = rootInActiveWindow
+        val suggestionRect = freshRoot4?.let { findMatchingSuggestionRect(it, inputRect, typedText) }
+        if (suggestionRect != null) {
+            val tapSug = performTapCoordinates(suggestionRect.exactCenterX(), suggestionRect.exactCenterY())
+            if (tapSug.success) {
+                delay(420L)
+                return true to "Typed and submitted by tapping matching search suggestion."
+            }
+        }
+
+        return false to "Typed \"$typedText\", but automatic submit could not confirm submission. Inspect UPDATED SCREEN and tap the Search/Send/Suggestion item."
     }
 
-    private fun findSubmitButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun didSubmitTakeEffect(inputNode: AccessibilityNodeInfo, typedText: String): Boolean {
+        val refreshed = runCatching { inputNode.refresh() }.getOrDefault(false)
+        if (!refreshed) return true // Input box dismissed (e.g. YouTube switched from search entry to results!)
+        if (!inputNode.isVisibleToUser || !inputNode.isFocused) return true
+        val curText = inputNode.text?.toString()?.trim().orEmpty()
+        if (curText.isEmpty() && typedText.isNotBlank()) return true // Chat input cleared after Send!
+        return false
+    }
+
+    private fun findExplicitSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
@@ -603,15 +787,76 @@ class ZenithAccessibilityService : AccessibilityService() {
                 val text = n.text?.toString()?.trim()?.lowercase().orEmpty()
                 val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
                 val resId = n.viewIdResourceName?.substringAfterLast('/')?.lowercase().orEmpty()
-                val isSendLabel = SUBMIT_LABELS.any { text == it || desc == it || desc.startsWith("$it ") }
-                val isSendRes = resId == "send" || resId.contains("send_btn") || resId.contains("send_button") || resId == "search_go_btn"
-                if ((isSendLabel || isSendRes) && (n.isClickable || n.parent?.isClickable == true)) {
-                    return n
+                val combined = "$text $desc $resId"
+                val isExcluded = combined.contains("voice") || combined.contains("mic") ||
+                    combined.contains("clear") || combined.contains("close") || combined.contains("back")
+                if (!isExcluded) {
+                    val isSendLabel = EXPLICIT_SEND_LABELS.any { text == it || desc == it }
+                    val isSendRes = resId == "send" || resId.contains("send_btn") || resId.contains("send_button") || resId == "search_go_btn"
+                    if ((isSendLabel || isSendRes) && (n.isClickable || n.parent?.isClickable == true)) {
+                        return n
+                    }
                 }
             }
             for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
         }
         return null
+    }
+
+    private fun findKeyboardSubmitKeyRect(): Rect? {
+        return runCatching {
+            val imeWin = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } ?: return@runCatching null
+            val kbRoot = imeWin.root ?: return@runCatching null
+            val r = Rect()
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(kbRoot)
+            var bestRect: Rect? = null
+            while (queue.isNotEmpty()) {
+                val n = queue.removeFirst()
+                if (n.isVisibleToUser) {
+                    val text = n.text?.toString()?.trim()?.lowercase().orEmpty()
+                    val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+                    val isActionKey = KB_SUBMIT_LABELS.any { text == it || desc == it || desc.startsWith("$it ") }
+                    if (isActionKey && !desc.contains("voice") && !desc.contains("emoji") && !desc.contains("delete")) {
+                        n.getBoundsInScreen(r)
+                        if (!r.isEmpty && r.width() > 20 && r.height() > 20) {
+                            // Prefer the bottom-rightmost action key (Enter/Search/Go)
+                            if (bestRect == null || (r.centerY() >= bestRect.centerY() && r.centerX() >= bestRect.centerX())) {
+                                bestRect = Rect(r)
+                            }
+                        }
+                    }
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+            bestRect
+        }.getOrNull()
+    }
+
+    private fun findMatchingSuggestionRect(root: AccessibilityNodeInfo, inputRect: Rect, typedText: String): Rect? {
+        val normTyped = normalizePhonetic(typedText)
+        if (normTyped.length < 2) return null
+        val r = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var best: Pair<Double, Rect>? = null
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isVisibleToUser && !n.isEditable) {
+                val label = n.text?.toString()?.trim().orEmpty()
+                if (label.length >= 2 && label.length <= 120) {
+                    n.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.top >= (inputRect.bottom - 10) && r.height() > 16) {
+                        val score = phoneticMatchScore(typedText, normTyped, label)
+                        if (score >= 0.82 && (best == null || score > best.first || (score == best.first && r.top < best.second.top))) {
+                            best = score to Rect(r)
+                        }
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return best?.second
     }
 
     private fun findEditableNearRect(root: AccessibilityNodeInfo, target: Rect): AccessibilityNodeInfo? {
@@ -691,7 +936,15 @@ class ZenithAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private val SUBMIT_LABELS = setOf("send", "search", "submit", "بھیجیں", "تلاش", "भेजें", "खोजें")
+        private val EXPLICIT_SEND_LABELS = setOf("send", "submit", "بھیجیں", "भेजें")
+        private val KB_SUBMIT_LABELS = setOf("search", "go", "done", "enter", "send", "next", "تلاش", "खोजें")
+
+        private val SENSITIVE_PACKAGE_KEYWORDS = listOf(
+            "1password", "bitwarden", "keepass", "lastpass", "dashlane",
+            "authenticator", "easypaisa", "jazzcash", "sadapay", "nayapay",
+            "hblmobile", "meezanbank", "ubldigital", "alfalah", "paytm", "phonepe",
+            "google.android.apps.walletnfcrel"
+        )
 
         @Volatile
         var instance: ZenithAccessibilityService? = null

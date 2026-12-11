@@ -363,16 +363,8 @@ class ZenithWakeWordService : Service() {
             updateNotification("Heard: \"${commandText.take(45)}\"")
 
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[ZENITH PABLO — ACTION-FIRST AUTONOMOUS AGENT: " +
-                "1) ACT IMMEDIATELY — NEVER JUST READ LISTS: If user asks to open a chat/video/menu, CALL find_and_tap(target) RIGHT NOW! NEVER stop after see_screen to read chat names aloud. Match STT phonetic typos (Matter AI = Meta AI). NEVER tap left avatar to open a chat. " +
-                "2) COMPLETE MULTI-STEP WORKFLOWS: " +
-                "- SEND/TYPE: open chat -> type_into_focused_field(text, submit=true). If user says send mat karna / sirf type karo, MUST pass submit=false. " +
-                "- DELETE MESSAGE: see_screen -> long_press_id(msgId) -> see_screen -> tap Delete/Trash icon -> see_screen -> ask user Delete for me or Delete for everyone -> tap their choice. " +
-                "- COPY / FORWARD / EDIT / REPLY: long_press_id(msgId) -> see_screen -> tap Copy / Forward / 3-dot Edit; for Reply use swipe_element(msgId, RIGHT) then type. " +
-                "- ADD CONTACT: Ask name & phone number if missing, confirm once, then call create_contact(displayName, phoneNumber) directly (fast & syncs to WhatsApp). " +
-                "3) WARM VIP PABLO STYLE: Reply in 1-2 short, natural, friendly sentences matching user Roman Urdu/Urdu/Hindi/English. NEVER repeat raw tool logs, IDs, or coordinates.] $commandText"
+            val voicePrompt = "[ZENITH PABLO — UNIVERSAL MULTI-STEP AUTOPILOT AGENT: 1) COMPLETE THE ENTIRE GOAL IN ONE TURN — NEVER STOP AFTER STEP 1: Every tap_id, find_and_tap, long_press_id, type_in_id, type_into_focused_field, swipe_element, and scroll_until_found ALREADY returns the UPDATED SCREEN! Keep chaining tools in the SAME turn until the user FULL goal is verified complete! - EXAMPLE (YouTube / Chrome / Play Store / Any App Search): If user says search X in YouTube -> tap Search -> read UPDATED SCREEN -> IMMEDIATELY call type_into_focused_field(text=X, submit=true) in the SAME turn -> verify search results appeared! NEVER stop after tapping Search to say search pe click kar diya! - EXAMPLE (WhatsApp / Any App Delete): long_press_id ONLY selects the item -> read UPDATED SCREEN -> IMMEDIATELY tap Delete/Trash icon -> if user specified Delete for everyone or Delete for me, tap it immediately; otherwise ask which one! - EXAMPLE (Add Contact): For direct phone/WhatsApp-synced save, confirm name & number and call create_contact(displayName, phoneNumber). For WhatsApp UI New Contact, tap bottom-right FAB -> New contact -> read visible fields -> ask missing details -> fill with type_in_id -> Save -> verify via search_contacts_native if asked! 2) UNIVERSAL & NATIVE TOOLS: Prefer native tools first (get_storage_report, get_network_status, get_media_summary, create_contact, search_contacts_native, reply_to_notification, open_url, open_android_settings, read_clipboard, write_clipboard, web_search, read_webpage). Use scroll_until_found when an item is below screen. 3) HONESTY & CONSTRAINTS: Obey send mat karna (submit=false). If find_and_tap reports Ambiguous match, ask user which contact. If a tool requires confirmationToken, ask approval first. 4) VIP PABLO STYLE: Reply warmly in 1-2 short natural sentences matching Roman Urdu/Urdu/Hindi/English. Never repeat raw tool logs or IDs.] $commandText"
 
-            app.container.toolRegistry.activeAllowedToolNames = HANDS_FREE_TOOL_ALLOWLIST
             val outcome = try {
                 app.container.chatRepository.sendMessage(
                     text = voicePrompt,
@@ -520,6 +512,14 @@ class ZenithWakeWordService : Service() {
 
         private val HANDS_FREE_TOOL_ALLOWLIST = setOf(
             "find_and_tap",
+            "search_contacts_native",
+            "open_insert_contact_screen",
+            "open_android_settings",
+            "share_text",
+            "open_url",
+            "write_clipboard",
+            "read_clipboard",
+            "scroll_until_found",
             "see_screen",
             "tap_id",
             "long_press_id",
@@ -538,6 +538,13 @@ class ZenithWakeWordService : Service() {
             "dial_phone_number",
             "draft_whatsapp_message",
             "set_volume",
+            "delete_contact",
+            "update_contact",
+            "reply_to_notification",
+            "open_power_menu",
+            "get_media_summary",
+            "get_network_status",
+            "get_storage_report",
             "set_flashlight",
             "set_brightness",
             "set_alarm",

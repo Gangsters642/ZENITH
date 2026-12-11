@@ -11,6 +11,7 @@ import com.zenith.assistant.routines.RoutineRepository
 import com.zenith.assistant.voice.WakeWordController
 import com.zenith.assistant.voice.ZenithVoiceOutputManager
 import com.zenith.assistant.contacts.ZenithContactsManager
+import com.zenith.assistant.device.DeviceIntelligenceManager
 import com.zenith.assistant.web.ZenithWebSearchEngine
 import com.zenith.assistant.brain.ZenithBrainCore
 import com.zenith.assistant.brain.tools.ZenithAppToolsRegistrar
@@ -54,6 +55,7 @@ class ZenithContainer(appContext: Context) {
     val voiceOutputManager = ZenithVoiceOutputManager(this.appContext)
     val webSearchEngine = ZenithWebSearchEngine()
     val contactsManager = ZenithContactsManager(this.appContext)
+    val deviceIntelligence = DeviceIntelligenceManager(this.appContext)
 
     val memoryExtractor = MemoryExtractor()
     val memoryManager = MemoryManager(database.memoryDao(), memoryExtractor, database)
@@ -107,6 +109,7 @@ class ZenithContainer(appContext: Context) {
             webSearchEngine = webSearchEngine,
             appContext = this.appContext,
             contactsManager = contactsManager,
+            deviceIntelligence = deviceIntelligence,
             enableNavigationTool = true
         )
     }
