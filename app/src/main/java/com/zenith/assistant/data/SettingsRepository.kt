@@ -1,5 +1,7 @@
 package com.zenith.assistant.data
 
+import com.zenith.assistant.security.KeystoreSecretBox
+
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -75,7 +77,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
             prefs[Keys.CONTINUOUS_VOICE_MODE] = updated.continuousVoiceMode
             prefs[Keys.ELEVENLABS_ENABLED] = updated.elevenLabsEnabled
-            prefs[Keys.ELEVENLABS_API_KEY] = updated.elevenLabsApiKey.trim()
+            prefs[Keys.ELEVENLABS_API_KEY] = KeystoreSecretBox.encrypt(updated.elevenLabsApiKey.trim())
             prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId.trim()
             prefs[Keys.ELEVENLABS_MODEL_ID] = updated.elevenLabsModelId.trim().ifEmpty { "eleven_multilingual_v2" }
             prefs[Keys.FLOATING_BUBBLE_ENABLED] = updated.floatingBubbleEnabled
@@ -109,7 +111,7 @@ class SettingsRepository(private val context: Context) {
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
             continuousVoiceMode = prefs[Keys.CONTINUOUS_VOICE_MODE] ?: true,
             elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
-            elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY] ?: "",
+            elevenLabsApiKey = KeystoreSecretBox.decrypt(prefs[Keys.ELEVENLABS_API_KEY] ?: ""),
             elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "",
             elevenLabsModelId = prefs[Keys.ELEVENLABS_MODEL_ID] ?: "eleven_multilingual_v2",
             floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true

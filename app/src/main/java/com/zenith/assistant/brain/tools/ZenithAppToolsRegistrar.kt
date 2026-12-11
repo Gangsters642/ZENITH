@@ -14,6 +14,13 @@ import android.provider.Settings
 import com.zenith.assistant.overlay.ZenithFloatingBubbleService
 import com.zenith.assistant.voice.ZenithWakeWordService
 import com.zenith.assistant.web.ZenithLiveAgentBus
+import com.zenith.assistant.agent.ActionRisk
+import com.zenith.assistant.agent.AgentConfirmationGate
+import com.zenith.assistant.agent.AgentTaskStateTracker
+import com.zenith.assistant.agent.ConfirmationDecision
+import com.zenith.assistant.agent.ToolArgumentValidator
+import com.zenith.assistant.automation.NotificationReplyBridge
+import com.zenith.assistant.contacts.ZenithContactsManager
 import com.zenith.assistant.automation.GlobalActionType
 import com.zenith.assistant.data.ChatRepository
 import com.zenith.assistant.data.ProviderRepository
@@ -55,6 +62,7 @@ object ZenithAppToolsRegistrar {
         directCommsGateway: DirectCommsGateway? = null,
         webSearchEngine: ZenithWebSearchEngine? = null,
         appContext: Context? = null,
+        contactsManager: ZenithContactsManager? = null,
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
@@ -83,6 +91,7 @@ object ZenithAppToolsRegistrar {
         registerPhase5Tools(registry, routineGateway, wakeWordGateway, directCommsGateway)
         if (webSearchEngine != null) { registerWebSearchTools(registry, webSearchEngine) }
         if (appContext != null && settingsRepository != null) { registerZenithSystemControlTools(registry, appContext, settingsRepository) }
+        if (appContext != null && contactsManager != null) { registerV2AutonomousTools(registry, appContext, contactsManager) }
         if (enableNavigationTool) {
             registerNavigationTools(registry)
         }
@@ -1610,6 +1619,134 @@ object ZenithAppToolsRegistrar {
 
 
 
+
+    private fun registerV2AutonomousTools(
+        registry: ZenithToolRegistry,
+        appContext: Context,
+        contacts: ZenithContactsManager
+    ) {
+        val searchSchema = """{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":30}},"required":["query"]}"""
+        registry.register(
+            RegisteredTool(
+                name = "search_contacts_native",
+                parametersSchemaJson = searchSchema,
+                purpose = "Search Android Contacts natively via ContactsContract. Returns contactId, displayName, phones, and an ambiguity flag if multiple contacts match.",
+                inputSchema = """{"query":"Ahmed","limit":15}""",
+                permissionRequirement = "READ_CONTACTS",
+                handler = { args, _ ->
+                    val v = ToolArgumentValidator.validate(searchSchema, args)
+                    if (!v.valid) return@RegisteredTool ToolExecutionResult("search_contacts_native", ToolExecutionStatus.FAILED, v.errorMessage)
+                    val res = contacts.searchContacts(args.optString("query"), args.optInt("limit", 15))
+                    AgentTaskStateTracker.recordToolStep("search_contacts_native", "Searching contacts", res.success, res.message)
+                    ToolExecutionResult("search_contacts_native", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message, res.data.toString())
+                }
+            )
+        )
+
+        val createSchema = """{"type":"object","properties":{"displayName":{"type":"string"},"phoneNumber":{"type":"string"},"email":{"type":"string"},"defaultCountryCode":{"type":"string"}},"required":["displayName","phoneNumber"]}"""
+        registry.register(
+            RegisteredTool(
+                name = "create_contact",
+                parametersSchemaJson = createSchema,
+                purpose = "Create a new Android Contact natively via ContactsContract with automatic E.164 phone normalization, duplicate detection, and post-write verification readback.",
+                inputSchema = """{"displayName":"Ahmed Khan","phoneNumber":"03001234567","email":"","defaultCountryCode":"+92"}""",
+                permissionRequirement = "READ_CONTACTS, WRITE_CONTACTS",
+                handler = { args, _ ->
+                    val v = ToolArgumentValidator.validate(createSchema, args)
+                    if (!v.valid) return@RegisteredTool ToolExecutionResult("create_contact", ToolExecutionStatus.FAILED, v.errorMessage)
+                    val res = contacts.createContact(
+                        displayName = args.optString("displayName"),
+                        phoneNumber = args.optString("phoneNumber"),
+                        email = args.optString("email", ""),
+                        defaultCountryCode = args.optString("defaultCountryCode", "+92")
+                    )
+                    AgentTaskStateTracker.recordToolStep("create_contact", "Saving contact", res.success, res.message)
+                    ToolExecutionResult("create_contact", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message, res.data.toString())
+                }
+            )
+        )
+
+        val updateSchema = """{"type":"object","properties":{"contactId":{"type":"integer","minimum":1},"newDisplayName":{"type":"string"},"newPhoneNumber":{"type":"string"},"confirmationToken":{"type":"string"}},"required":["contactId"]}"""
+        registry.register(
+            RegisteredTool(
+                name = "update_contact",
+                parametersSchemaJson = updateSchema,
+                purpose = "Update an existing Android Contact natively via ContactsContract. Enforces programmatic user confirmation before modifying.",
+                inputSchema = """{"contactId":42,"newDisplayName":"Ahmed","newPhoneNumber":"+923001234567","confirmationToken":""}""",
+                permissionRequirement = "READ_CONTACTS, WRITE_CONTACTS",
+                handler = { args, _ ->
+                    val v = ToolArgumentValidator.validate(updateSchema, args)
+                    if (!v.valid) return@RegisteredTool ToolExecutionResult("update_contact", ToolExecutionStatus.FAILED, v.errorMessage)
+                    val res = contacts.updateContact(
+                        contactId = args.optLong("contactId", -1L),
+                        newDisplayName = args.optString("newDisplayName").takeIf { it.isNotBlank() },
+                        newPhoneNumber = args.optString("newPhoneNumber").takeIf { it.isNotBlank() },
+                        confirmationToken = args.optString("confirmationToken").takeIf { it.isNotBlank() }
+                    )
+                    AgentTaskStateTracker.recordToolStep("update_contact", "Updating contact", res.success, res.message)
+                    ToolExecutionResult("update_contact", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message, res.data.toString())
+                }
+            )
+        )
+
+        val deleteSchema = """{"type":"object","properties":{"contactId":{"type":"integer","minimum":1},"confirmationToken":{"type":"string"}},"required":["contactId"]}"""
+        registry.register(
+            RegisteredTool(
+                name = "delete_contact",
+                parametersSchemaJson = deleteSchema,
+                purpose = "Delete an Android Contact natively via ContactsContract. Enforces programmatic destructive confirmation before deleting.",
+                inputSchema = """{"contactId":42,"confirmationToken":""}""",
+                permissionRequirement = "READ_CONTACTS, WRITE_CONTACTS",
+                handler = { args, _ ->
+                    val v = ToolArgumentValidator.validate(deleteSchema, args)
+                    if (!v.valid) return@RegisteredTool ToolExecutionResult("delete_contact", ToolExecutionStatus.FAILED, v.errorMessage)
+                    val res = contacts.deleteContact(
+                        contactId = args.optLong("contactId", -1L),
+                        confirmationToken = args.optString("confirmationToken").takeIf { it.isNotBlank() }
+                    )
+                    AgentTaskStateTracker.recordToolStep("delete_contact", "Deleting contact", res.success, res.message)
+                    ToolExecutionResult("delete_contact", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message, res.data.toString())
+                }
+            )
+        )
+
+        val replySchema = """{"type":"object","properties":{"senderOrKey":{"type":"string"},"replyText":{"type":"string"},"confirmationToken":{"type":"string"}},"required":["senderOrKey","replyText"]}"""
+        registry.register(
+            RegisteredTool(
+                name = "reply_to_notification",
+                parametersSchemaJson = replySchema,
+                purpose = "Reply directly to a supported incoming notification (e.g. WhatsApp/SMS) using Android RemoteInput when Notification Access is enabled. Enforces programmatic user confirmation.",
+                inputSchema = """{"senderOrKey":"Ahmed","replyText":"Main raste mein hoon","confirmationToken":""}""",
+                permissionRequirement = "Notification Access",
+                handler = { args, _ ->
+                    val v = ToolArgumentValidator.validate(replySchema, args)
+                    if (!v.valid) return@RegisteredTool ToolExecutionResult("reply_to_notification", ToolExecutionStatus.FAILED, v.errorMessage)
+                    val res = NotificationReplyBridge.replyToNotification(
+                        context = appContext,
+                        senderOrKey = args.optString("senderOrKey"),
+                        replyText = args.optString("replyText"),
+                        confirmationToken = args.optString("confirmationToken").takeIf { it.isNotBlank() }
+                    )
+                    AgentTaskStateTracker.recordToolStep("reply_to_notification", "Direct notification reply", res.success, res.message)
+                    ToolExecutionResult("reply_to_notification", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message)
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "get_task_state",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Inspect the current structured AgentTaskState (objective, phase, planned/completed/pending steps, errors, confirmation status).",
+                inputSchema = "{}",
+                handler = { _, _ ->
+                    val json = AgentTaskStateTracker.state.value.toJson()
+                    ToolExecutionResult("get_task_state", ToolExecutionStatus.COMPLETED, "Current task state retrieved.", json.toString())
+                }
+            )
+        )
+    }
+
     private fun registerZenithSystemControlTools(
         registry: ZenithToolRegistry,
         appContext: Context,
@@ -1618,7 +1755,7 @@ object ZenithAppToolsRegistrar {
         registry.register(
             RegisteredTool(
                 name = "control_zenith_system",
-                parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["get_status","show_bubble","hide_bubble","enable_search_mode","disable_search_mode","enable_deep_think","disable_deep_think","enable_continuous_voice","disable_continuous_voice","enable_elevenlabs","disable_elevenlabs","sleep_offline_standby","full_shutdown"]}},"required":["action"]}""",
+                parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["get_status","show_bubble","hide_bubble","enable_search_mode","disable_search_mode","enable_deep_think","disable_deep_think","enable_continuous_voice","disable_continuous_voice","enable_elevenlabs","disable_elevenlabs","sleep_offline_standby","full_shutdown"]},"confirmationToken":{"type":"string"}},"required":["action"]}""",
                 purpose = "Full self-control over ZENITH app features & lifecycle: show/hide Floating Galaxy Bubble, toggle Search Mode or Deep Think, toggle Continuous Voice or ElevenLabs, go into silent Sleep/Offline Standby (hides bubble & stops active listening until user says wake-word Hey/Pablo/Zenith), or Full Shutdown (stops bubble and background service completely).",
                 inputSchema = """{"action":"sleep_offline_standby"}""",
                 handler = { args, _ ->
@@ -1680,11 +1817,16 @@ object ZenithAppToolsRegistrar {
                             "Bubble hata kar silent standby par ja raha hoon — jab Hey Pablo bolenge wapis aa jaunga."
                         }
                         "full_shutdown" -> {
-                            settingsRepository.updateSettings { it.copy(wakeWordEnabled = false) }
-                            ZenithFloatingBubbleService.stop(appContext)
-                            ZenithLiveAgentBus.clearHud()
-                            ZenithWakeWordService.requestPendingAction("FULL_SHUTDOWN")
-                            "Poora ZENITH background system aur bubble band kar raha hoon."
+                            when (val dec = AgentConfirmationGate.requireOrConsume("control_zenith_system_full_shutdown", "Stop ZENITH background service and floating bubble completely", ActionRisk.DESTRUCTIVE, args.optString("confirmationToken"))) {
+                                is ConfirmationDecision.NeedsConfirmation -> dec.promptMessage
+                                ConfirmationDecision.Approved -> {
+                                    settingsRepository.updateSettings { it.copy(wakeWordEnabled = false) }
+                                    ZenithFloatingBubbleService.stop(appContext)
+                                    ZenithLiveAgentBus.clearHud()
+                                    ZenithWakeWordService.requestPendingAction("FULL_SHUTDOWN")
+                                    "Confirmed: stopping ZENITH background service and bubble."
+                                }
+                            }
                         }
                         else -> "Unknown system action: $action"
                     }

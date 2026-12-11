@@ -33,6 +33,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import com.zenith.assistant.agent.AgentPhase
+import com.zenith.assistant.agent.AgentTaskStateTracker
+import com.zenith.assistant.agent.withScopedTools
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -52,6 +56,7 @@ class ZenithWakeWordService : Service() {
     private var isStopping = false
     private var state: AgentState = AgentState.WAKE_WORD
     private var consecutiveCommandTimeouts = 0
+    private var activeCommandJob: Job? = null
     private var pendingSpeechBuffer = ""
     private var bufferHops = 0
 
@@ -267,6 +272,9 @@ class ZenithWakeWordService : Service() {
     }
 
     private fun handleWakeWordTriggered() {
+        activeCommandJob?.cancel()
+        activeCommandJob = null
+        AgentTaskStateTracker.setPhase(AgentPhase.LISTENING, "Listening...")
         releaseRecognizer()
         mainHandler.removeCallbacks(restartRunnable)
         state = AgentState.SPEAKING
@@ -318,17 +326,19 @@ class ZenithWakeWordService : Service() {
             return
         }
 
-        ZenithLiveAgentBus.setHudStream("YOU SAID", commandText, isLiveStream = false)
-        val fast = OfflineFastLaneRouter.tryHandle(this, commandText)
-        if (fast.handled) {
-            state = AgentState.SPEAKING
-            _liveVisualState.value = "SPEAKING"
-            ZenithLiveAgentBus.setHudText(fast.reply)
-            updateNotification("Fast: ${fast.reply.take(45)}")
-            val fastApp = applicationContext as? ZenithApplication ?: return
-            serviceScope.launch {
-                val cfg = fastApp.container.settingsRepository.settingsFlow.first()
-                fastApp.container.voiceOutputManager.speak(
+        activeCommandJob?.cancel()
+        AgentTaskStateTracker.startTask(commandText)
+        val app = applicationContext as? ZenithApplication ?: return
+
+        activeCommandJob = serviceScope.launch {
+            val fast = OfflineFastLaneRouter.tryHandle(this@ZenithWakeWordService, commandText)
+            if (fast.handled) {
+                state = AgentState.SPEAKING
+                _liveVisualState.value = "SPEAKING"
+                AgentTaskStateTracker.complete(fast.reply, verified = true)
+                updateNotification("Fast: ${fast.reply.take(45)}")
+                val cfg = app.container.settingsRepository.settingsFlow.first()
+                app.container.voiceOutputManager.speak(
                     rawText = fast.reply,
                     settings = cfg,
                     onDone = {
@@ -338,37 +348,43 @@ class ZenithWakeWordService : Service() {
                         }
                     }
                 )
+                return@launch
             }
-            return
-        }
 
-        state = AgentState.THINKING
-        _liveVisualState.value = "THINKING"
-        updateNotification("Heard: \"${commandText.take(45)}\"")
+            state = AgentState.THINKING
+            _liveVisualState.value = "THINKING"
+            updateNotification("Heard: \"${commandText.take(45)}\"")
 
-        val app = applicationContext as? ZenithApplication ?: return
-        serviceScope.launch {
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voicePrompt = "[ZENITH VIP AUTONOMOUS AGENT (PABLO): 1) NATURAL HUMAN REPLY ONLY: Talk like a smart, warm, witty VIP best friend (Roman Urdu/Urdu/English matching user). NEVER repeat raw tool outputs, element IDs, coordinates, or function names (NEVER say Tapped element [5] or Long-pressed element). Summarize naturally in your own words. 2) COMPLETE MULTI-STEP WORKFLOWS (DO NOT STOP HALFWAY): - DELETE MESSAGE: Call see_screen -> long_press_id(messageId) -> wait_seconds(0.5) -> see_screen -> tap the Delete/Trash icon in TOP BAR -> wait_seconds(0.4) -> see_screen -> read options (Delete for me / Delete for everyone / Cancel). If user did not specify which one, STOP and ask naturally: Sirf apni taraf se delete karoon ya sab ki taraf se (Delete for everyone)? Then tap their chosen option. - REACT / FORWARD / EDIT / REPLY: For Reply, use swipe_element(messageId, RIGHT) then type_into_focused_field. For React/Forward/Edit, long_press_id(messageId) -> wait_seconds(0.5) -> see_screen -> tap emoji reaction, Forward icon, or 3-dot -> Edit -> type_in_id -> Save. - DYNAMIC ADD CONTACT (WhatsApp OR Phone Contacts — ZERO HARDCODING): Open New Chat/Add Contact screen -> call see_screen to see ONLY the real visible fields (e.g. First name, Last name, Country code, Phone, Email if present) -> ask user step-by-step naturally -> fill each exact field using type_in_id(fieldId, value, submit=false). Know Pakistani phone numbers have 10 digits after +92 (e.g. 3001234567) or 11 digits starting with 03; if digits are incomplete, ask for the remaining digits. Always ask confirmation before tapping Save! - SETTINGS & PRIVACY (e.g. Profile Photo Privacy -> My contacts except / Only share with): Navigate via see_screen + find_and_tap (3-dot -> Settings -> Privacy -> Profile photo). When contact-selection screen opens, tell user you are there and ask which names to select, then search/tap each and save. 3) PHONETIC TOLERANCE & AVATAR RULE: Match STT phonetic typos (Matter AI = Meta AI). Use find_and_tap(target) for 1-step taps. NEVER tap <AVATAR/PROFILE-PIC | left> to open a chat. Obey negative constraints (send mat karna -> submit=false). Keep spoken replies crisp (1-2 natural sentences, no markdown).] $commandText"
+            val voicePrompt = "[ZENITH VIP AUTONOMOUS AGENT (PABLO): " +
+                "1) HONEST & VERIFIED EXECUTION: NEVER claim an action succeeded unless the tool returned verified success. If a tool reports ambiguity (multiple contacts/items), ask the user to clarify. If a tool returns CONFIRMATION REQUIRED with a confirmationToken, ask the user for approval and ONLY pass that token after user confirms. " +
+                "2) PREFER NATIVE TOOLS FIRST: Use search_contacts_native / create_contact / update_contact / delete_contact for Contacts, and reply_to_notification for supported notifications before falling back to UI automation. " +
+                "3) VERIFIED UNIVERSAL GUI AUTOMATION: Use see_screen (fresh snapshot required after navigation), find_and_tap, tap_id, long_press_id, swipe_element, type_in_id, type_into_focused_field, clear_text_field, perform_global_action. Obey negative constraints strictly (send mat karna -> submit=false). NEVER tap left avatar to open a chat. " +
+                "4) NATURAL VIP VIBE: Talk like a warm, witty best friend (Roman Urdu/Urdu/English matching user) in 1-2 short spoken sentences. Never echo raw tool output or JSON.] $commandText"
 
-            val prevFilter = app.container.toolRegistry.activeAllowedToolNames
-            app.container.toolRegistry.activeAllowedToolNames = HANDS_FREE_TOOL_ALLOWLIST
-            val outcome = try {
+            val outcome = withScopedTools(HANDS_FREE_TOOL_ALLOWLIST, source = "voice") {
                 app.container.chatRepository.sendMessage(
                     text = voicePrompt,
                     settings = settings
                 )
-            } finally {
-                app.container.toolRegistry.activeAllowedToolNames = prevFilter
             }
 
-            val replyText = sanitizeSpokenReply(outcome.fold(
-                onSuccess = { it.aiMessage.content },
-                onFailure = { "Sorry boss, connection issue aa gaya." }
-            ))
+            val replyText = sanitizeSpokenReply(
+                outcome.fold(
+                    onSuccess = {
+                        AgentTaskStateTracker.complete(it.aiMessage.content.take(90), verified = true)
+                        it.aiMessage.content
+                    },
+                    onFailure = { err ->
+                        val msg = "Sorry boss, issue aa gaya: ${err.localizedMessage?.take(60) ?: "connection error"}"
+                        AgentTaskStateTracker.fail(msg)
+                        msg
+                    }
+                )
+            )
 
             state = AgentState.SPEAKING
-        _liveVisualState.value = "SPEAKING"
+            _liveVisualState.value = "SPEAKING"
             ZenithLiveAgentBus.finishProgress()
             ZenithLiveAgentBus.setHudStream("PABLO", replyText, isLiveStream = false)
             updateNotification("Reply: ${replyText.take(48)}")
@@ -404,7 +420,6 @@ class ZenithWakeWordService : Service() {
             )
         }
     }
-
 
     private fun looksIncompleteUtterance(text: String): Boolean {
         val t = text.lowercase().trim()
@@ -522,6 +537,12 @@ class ZenithWakeWordService : Service() {
             "set_alarm",
             "set_timer",
             "search_contacts",
+            "get_task_state",
+            "reply_to_notification",
+            "delete_contact",
+            "update_contact",
+            "create_contact",
+            "search_contacts_native",
             "dial_phone_number",
             "draft_sms",
             "draft_whatsapp_message",
