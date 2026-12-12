@@ -111,16 +111,17 @@ class ZenithBrainCore(
     ): String {
         val lines = results.joinToString("\n") { it.toPromptJson() }
         val goalLine = if (originalUserGoal.isNotBlank()) "Current user request: \"$originalUserGoal\"\n" else ""
-        val stepsLine = if (completedSteps.isNotEmpty()) "Completed so far: ${completedSteps.joinToString(" -> ")}\n" else ""
-        val extraScreen = if (extraScreenGraph.isNotBlank()) "\n--- UPDATED APP SCREEN ---\n$extraScreenGraph\n" else ""
+        val stepsLine = if (completedSteps.isNotEmpty()) "Done so far: ${completedSteps.joinToString(" -> ")}\n" else ""
+        val extraScreen = if (extraScreenGraph.isNotBlank()) "\n--- UPDATED SCREEN ---\n$extraScreenGraph\n" else ""
 
         return """
             [ZENITH_TOOL_RESULTS]
-            Internal tool update (not a new user message):
+            Tool update (not a new user message):
             ${goalLine}${stepsLine}$lines$extraScreen
-            - If the current user request still has remaining steps on the updated screen, call the next tool now.
-            - If a tool FAILED, either try a smarter alternative tool OR tell your creator honestly and naturally why it could not be done (never stay silent or pretend it succeeded).
-            - Once the request is complete, reply warmly and naturally in your own words without repeating tool logs or IDs.
+            - Check strictly: Is EVERY part of Current user request already completed?
+              * If YES -> STOP calling tools immediately and reply in 2-6 natural words! NEVER do any extra action that the user did not ask for!
+              * If NO (an explicitly requested part is still remaining) -> call the next required tool now.
+              * If a tool FAILED -> try one clean recovery or report the exact issue briefly and honestly.
         """.trimIndent()
     }
 

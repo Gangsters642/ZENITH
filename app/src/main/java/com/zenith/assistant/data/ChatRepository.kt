@@ -297,7 +297,12 @@ class ChatRepository(
                 )
             )
 
-            val refreshedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
+            val memoryMutated = executionResults.any { it.toolName.contains("memory", ignoreCase = true) }
+            val refreshedBrain = if (memoryMutated) {
+                brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
+            } else {
+                preparedBrain
+            }
             val followUpRequest = AIRequest(
                 conversation = workingConversation,
                 settings = effectiveSettings,

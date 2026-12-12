@@ -261,8 +261,8 @@ class ZenithWakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 if (forCommand) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
                 }
             }
             sr.startListening(intent)
@@ -352,7 +352,7 @@ class ZenithWakeWordService : Service() {
                     onDone = {
                         if (!isStopping && !isPausedForActiveMic) {
                             state = if (cfg.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
-                            scheduleRestart(60L)
+                            scheduleRestart(40L)
                         }
                     }
                 )
@@ -375,7 +375,7 @@ class ZenithWakeWordService : Service() {
             }.getOrDefault("")
 
             val voiceDirective = "VOICE_COMPANION_MODE\n" +
-                "Use ONLY `android_agent` for ANY app/phone automation (open_app -> tap/tap_text/long_press/type/scroll/find_scroll). " +
+                "Use `android_agent` for ANY app/screen/top-bar automation and `device_settings` for instant mobile settings (brightness, volume, DND, ringer, auto-rotate, timeout, flashlight, status). Execute ONLY what Master asked — STOP immediately once done (zero extra unrequested actions!) (open_app -> tap/tap_text/long_press/type/scroll/find_scroll). " +
                 "Complete ALL steps of the user's command in one turn without stopping halfway. " +
                 "After any action, reply in 2-6 natural words ONLY (zero screen summaries, zero follow-up nagging)." +
                 liveScreenContext
@@ -394,9 +394,18 @@ class ZenithWakeWordService : Service() {
                 onSuccess = { it.aiMessage.content },
                 onFailure = { err -> "Yaar abhi AI server se connect nahi ho saka (${err.localizedMessage?.take(55) ?: "network issue"}), zara API ya net check karna." }
             )
-            val isInfoOrTalk = listOf("news", "khabar", "kya hai", "kaise", "kyun", "batao", "explain", "research", "wikipedia", "parho", "read", "weather", "mausam", "rate", "price", "joke", "haal", "story")
-                .any { commandText.lowercase().contains(it) }
-            val replyText = sanitizeSpokenReply(rawReply, isActionCommand = !isInfoOrTalk)
+            val toolNotice = outcome.getOrNull()?.memoryNotice.orEmpty()
+            val ranActionTool = toolNotice.contains("android_agent") || toolNotice.contains("device_settings")
+            val cmdLow = commandText.lowercase()
+            val asksExplanationOrInfo = cmdLow.contains("?") || listOf(
+                "kya", "kiya", "hota", "hoti", "hote", "matlab", "meaning", "explain", "samjha",
+                "batao", "bata ", "bataa", "btana", "define", "detail", "summary", "describe",
+                "difference", "fark", "farq", "guide", "tutorial", "history", "story", "kahani",
+                "news", "khabar", "weather", "mausam", "rate", "price", "wikipedia", "research",
+                "what ", "why ", "how ", "who ", "when ", "where ", "tell me", "kaun", "kyun",
+                "kaise", "kab", "kahan", "parho", "read", "joke", "haal", "advice", "mashwara"
+            ).any { cmdLow.contains(it) }
+            val replyText = sanitizeSpokenReply(rawReply, isActionCommand = (ranActionTool && !asksExplanationOrInfo))
 
             state = AgentState.SPEAKING
             _liveVisualState.value = "SPEAKING"
@@ -427,7 +436,7 @@ class ZenithWakeWordService : Service() {
                         else -> {
                             if (!isStopping && !isPausedForActiveMic) {
                                 state = if (settings.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
-                                scheduleRestart(60L)
+                                scheduleRestart(40L)
                             }
                         }
                     }
@@ -456,27 +465,33 @@ class ZenithWakeWordService : Service() {
             .trim()
         if (cleaned.isBlank()) return "Samajh nahi aaya sir, dobara bolein."
 
-        // Short witty replacement if model gives a long Accessibility lecture
-        if (cleaned.lowercase().contains("accessibility") && cleaned.length > 75) {
+        if (cleaned.lowercase().contains("accessibility") && cleaned.length > 75 && isActionCommand) {
             return "Sir ji, Accessibility on kar dein."
         }
 
-        val sentences = cleaned.split(Regex("(?<=[.!?۔])\\s+")).filter { it.isNotBlank() }.toMutableList()
-        val naggingPatterns = listOf(
-            "ab kya karna", "kya karna chahte", "kuch aur", "batayein batayein",
-            "aage kya karoon", "would you like me to", "how can i help", "anything else",
-            "let me know if you", "kya main koi", "aap bata dein", "shayad aap is topic"
-        )
-        while (sentences.size > 1 && naggingPatterns.any { sentences.last().lowercase().contains(it) }) {
-            sentences.removeAt(sentences.lastIndex)
+        if (isActionCommand) {
+            val sentences = cleaned.split(Regex("(?<=[.!?۔])\\s+")).filter { it.isNotBlank() }.toMutableList()
+            val naggingPatterns = listOf(
+                "ab kya karna", "kya karna chahte", "kuch aur", "batayein batayein",
+                "aage kya karoon", "would you like me to", "how can i help", "anything else",
+                "let me know if you", "kya main koi", "aap bata dein"
+            )
+            while (sentences.size > 1 && naggingPatterns.any { sentences.last().lowercase().contains(it) }) {
+                sentences.removeAt(sentences.lastIndex)
+            }
+            cleaned = sentences.take(1).joinToString(" ").trim()
+            if (cleaned.length > 115) {
+                cleaned = cleaned.take(112).substringBeforeLast(" ").ifBlank { cleaned.take(112) } + "."
+            }
+            return cleaned
         }
 
-        // Hard 1-sentence cap for action commands so Pablo NEVER rambles after opening a chat/app!
-        val maxSentences = if (isActionCommand) 1 else 4
-        val maxChars = if (isActionCommand) 95 else 340
-        cleaned = sentences.take(maxSentences).joinToString(" ").trim()
-        if (cleaned.length > maxChars) {
-            cleaned = cleaned.take(maxChars - 3).substringBeforeLast(" ").ifBlank { cleaned.take(maxChars - 3) } + "."
+        // Explanations, Q&A, Research & Chat: NEVER cut off mid-explanation!
+        // Only guard against Android TTS engine's hard 4000-char input buffer ceiling cleanly at a sentence boundary.
+        if (cleaned.length > 3600) {
+            val cut = cleaned.take(3600)
+            val lastEnd = maxOf(cut.lastIndexOf('.'), cut.lastIndexOf('!'), cut.lastIndexOf('?'), cut.lastIndexOf('۔'))
+            cleaned = if (lastEnd > 400) cut.substring(0, lastEnd + 1) else cut.substringBeforeLast(" ") + "."
         }
         return cleaned
     }
@@ -555,6 +570,7 @@ class ZenithWakeWordService : Service() {
 
         private val HANDS_FREE_TOOL_ALLOWLIST = setOf(
             "android_agent",
+            "device_settings",
             "web_search",
             "fetch_latest_news",
             "search_wikipedia",
