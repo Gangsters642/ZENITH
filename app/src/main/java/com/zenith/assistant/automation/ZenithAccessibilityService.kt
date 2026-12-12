@@ -71,7 +71,7 @@ class ZenithAccessibilityService : AccessibilityService() {
      * ALWAYS runs on Dispatchers.Main.immediate with mainHandler so Android 15 never crashes
      * AccessibilityService with a missing worker-thread Looper ("Not working" root-cause fix).
      */
-    private suspend fun dispatchGestureAwait(
+    internal suspend fun dispatchGestureAwait(
         gesture: GestureDescription,
         timeoutMs: Long
     ): Pair<Boolean, String> {

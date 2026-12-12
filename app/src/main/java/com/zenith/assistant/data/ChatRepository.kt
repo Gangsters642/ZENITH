@@ -4,6 +4,9 @@ import com.zenith.assistant.web.ZenithLiveAgentBus
 
 import com.zenith.assistant.ai.AIProvider
 import com.zenith.assistant.ai.AIRequest
+import com.zenith.assistant.agent.AgentExecutionContext
+import com.zenith.assistant.agent.withScopedTools
+import com.zenith.assistant.brain.MasterMindBrain
 import com.zenith.assistant.brain.ZenithBrainCore
 import com.zenith.assistant.brain.tools.ParsedToolCall
 import com.zenith.assistant.brain.tools.ToolExecutionStatus
@@ -145,6 +148,24 @@ class ChatRepository(
         }
 
         val effectiveSettings = if (injectMemoryIntoPrompt) settings else settings.copy(memoryEnabled = false)
+        val useUniversalScope = brainCore.toolRegistry.getTool("android_agent") != null &&
+            AgentExecutionContext.currentAllowedTools() == null
+        return if (useUniversalScope) {
+            withScopedTools(MasterMindBrain.UNIVERSAL_ACTIVE_TOOLSET, source = "universal_brain") {
+                executeBrainTurn(convId, cleaned, now, effectiveSettings, combinedSystemDirective)
+            }
+        } else {
+            executeBrainTurn(convId, cleaned, now, effectiveSettings, combinedSystemDirective)
+        }
+    }
+
+    private suspend fun executeBrainTurn(
+        convId: String,
+        cleaned: String,
+        now: Long,
+        effectiveSettings: AppSettings,
+        combinedSystemDirective: String?
+    ): Result<SendMessageOutcome> {
         val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
         val rawHistory = conversationDao.getMessages(convId).map { it.toDomain() }
         val isVoiceSession = !systemDirectiveOverride.isNullOrBlank()
@@ -209,7 +230,7 @@ class ChatRepository(
         val completedStepsLog = mutableListOf<String>()
         var lastCallSig = ""
         var repeatCount = 0
-        while (!isMock && round < 10) {
+        while (!isMock && round < 12) {
             val nativeCalls = currentResponse.toolCalls.map { tc ->
                 val argsObj = runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() }
                 ParsedToolCall(toolName = tc.name, args = argsObj)
@@ -252,10 +273,10 @@ class ChatRepository(
             // Collapse older screen dumps in workingConversation so only the latest screen stays in focus
             for (idx in workingConversation.indices) {
                 val m = workingConversation[idx]
-                if (m.content.contains("--- UPDATED SCREEN ---") || m.content.contains("--- LOADED APP SCREEN ---")) {
+                if (m.content.contains("ACTIVE APP:") || m.content.contains("--- UPDATED SCREEN ---") || m.content.contains("--- LOADED APP SCREEN ---")) {
                     val compact = m.content
                         .substringBefore("--- UPDATED SCREEN ---")
-                        .substringBefore("--- LOADED APP SCREEN ---")
+                        .substringBefore("--- LOADED APP SCREEN ---").substringBefore("ACTIVE APP:")
                         .trim() + " [older screen omitted]"
                     workingConversation[idx] = m.copy(content = compact)
                 }
@@ -282,7 +303,7 @@ class ChatRepository(
                 settings = effectiveSettings,
                 memoryContext = refreshedBrain.retrievedMemories,
                 preparedSystemPrompt = refreshedBrain.systemPrompt,
-                availableTools = if (round < 9) registeredToolSpecs else emptyList()
+                availableTools = if (round < 11) registeredToolSpecs else emptyList()
             )
 
             val followUp = try {

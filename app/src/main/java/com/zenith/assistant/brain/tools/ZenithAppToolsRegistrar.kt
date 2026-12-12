@@ -99,6 +99,36 @@ object ZenithAppToolsRegistrar {
         registerPhase5Tools(registry, routineGateway, wakeWordGateway, directCommsGateway)
         if (webSearchEngine != null) { registerWebSearchTools(registry, webSearchEngine) }
         if (appContext != null && settingsRepository != null) { registerZenithSystemControlTools(registry, appContext, settingsRepository) }
+        if (appContext != null) {
+            registry.register(
+                RegisteredTool(
+                    name = "android_agent",
+                    parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["observe","open_app","tap","tap_text","long_press","type","scroll","find_scroll","swipe_item","back","home","recents","lock_screen","power_menu","open_url","wait"]},"target":{"type":"string","description":"App name (for open_app), visible text/chat/button/tab/3-dot label (for tap_text/long_press/find_scroll), or URL (for open_url)"},"id":{"type":"integer","description":"Element [ID] from the latest screen map (for tap, long_press, type, swipe_item)"},"text":{"type":"string","description":"Text to type (for type)"},"submit":{"type":"boolean","description":"Set true to press Send/Search/Post after typing"},"direction":{"type":"string","enum":["DOWN","UP","LEFT","RIGHT"]},"seconds":{"type":"integer","minimum":1,"maximum":5},"maxSwipes":{"type":"integer","minimum":1,"maximum":10}},"required":["action"]}""",
+                    purpose = "THE ONE UNIVERSAL ANDROID AUTOMATION TOOL: Controls ANY Android app (WhatsApp chats/messages/delete/status/contacts, YouTube, Gallery, Settings, Chrome, Instagram, etc.) via live screen observation + hybrid native click & gesture execution. Always returns the updated live screen map so you can chain steps smoothly until the full task is complete.",
+                    inputSchema = """{"action":"open_app","target":"WhatsApp"}""",
+                    permissionRequirement = "Android Accessibility Service",
+                    handler = { args, _ ->
+                        val res = UniversalAndroidAgent.execute(
+                            appContext = appContext,
+                            action = args.optString("action"),
+                            target = args.optString("target", ""),
+                            id = args.optInt("id", -1),
+                            text = args.optString("text", ""),
+                            submit = args.optBoolean("submit", false),
+                            direction = args.optString("direction", "DOWN"),
+                            seconds = args.optInt("seconds", 2),
+                            maxSwipes = args.optInt("maxSwipes", 5)
+                        )
+                        ToolExecutionResult(
+                            toolName = "android_agent",
+                            status = if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED,
+                            summary = res.message
+                        )
+                    }
+                )
+            )
+        }
+
         if (appContext != null) { registerExtraUniversalTools(registry, appContext) }
         if (deviceIntelligence != null) { registerDeviceIntelligenceTools(registry, deviceIntelligence) }
         if (appContext != null && contactsManager != null) { registerV2AutonomousTools(registry, appContext, contactsManager) }

@@ -375,9 +375,9 @@ class ZenithWakeWordService : Service() {
             }.getOrDefault("")
 
             val voiceDirective = "VOICE_COMPANION_MODE\n" +
-                "SPEED & BREVITY RULE: For app/phone actions, answer in 2-6 words ONLY (e.g. 'YouTube khul gaya sir.', 'Done sir.') with ZERO follow-up suggestions or questions so the user can talk immediately! " +
-                "For news/research, use fetch_latest_news / search_wikipedia / web_search and summarize in 3-4 engaging spoken sentences. " +
-                "Never repeat old pending tasks." +
+                "Use ONLY `android_agent` for ANY app/phone automation (open_app -> tap/tap_text/long_press/type/scroll/find_scroll). " +
+                "Complete ALL steps of the user's command in one turn without stopping halfway. " +
+                "After any action, reply in 2-6 natural words ONLY (zero screen summaries, zero follow-up nagging)." +
                 liveScreenContext
 
             val outcome = try {
@@ -554,56 +554,16 @@ class ZenithWakeWordService : Service() {
         )
 
         private val HANDS_FREE_TOOL_ALLOWLIST = setOf(
-            "whatsapp_smart_action",
-            "find_and_tap",
-            "scroll_until_found",
-            "auto_scroll_feed",
-            "stop_auto_scroll",
-            "see_screen",
-            "tap_id",
-            "long_press_id",
-            "double_tap_id",
-            "swipe_element",
-            "drag_from_to",
-            "swipe_screen",
-            "type_in_id",
-            "type_into_focused_field",
-            "clear_text_field",
-            "wait_seconds",
-            "perform_global_action",
-            "open_android_app",
-            "list_installed_apps",
-            "list_active_notifications",
-            "reply_to_notification",
-            "search_contacts",
-            "search_contacts_native",
-            "create_contact",
-            "update_contact",
-            "delete_contact",
-            "open_insert_contact_screen",
-            "dial_phone_number",
-            "draft_whatsapp_message",
-            "get_storage_report",
-            "get_network_status",
-            "get_media_summary",
-            "open_power_menu",
-            "set_volume",
-            "set_flashlight",
-            "set_brightness",
-            "set_alarm",
-            "set_timer",
-            "read_clipboard",
-            "write_clipboard",
-            "open_url",
-            "share_text",
-            "open_android_settings",
+            "android_agent",
+            "web_search",
             "fetch_latest_news",
             "search_wikipedia",
-            "web_search",
             "read_webpage",
-            "control_zenith_system",
+            "get_storage_report",
             "save_memory",
-            "search_memory"
+            "search_memory",
+            "delete_memory",
+            "control_zenith_system"
         )
 
         private const val CHANNEL_ID = "zenith_wake_word_channel"
