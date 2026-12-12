@@ -1,6 +1,7 @@
 package com.zenith.assistant.device
 
 import android.Manifest
+import android.app.usage.StorageStatsManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -8,6 +9,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
@@ -15,25 +17,46 @@ import java.util.Locale
 
 class DeviceIntelligenceManager(private val appContext: Context) {
 
+    /**
+     * Matches Android / Samsung One UI Settings -> Storage using StorageStatsManager
+     * with decimal GB (1,000,000,000 bytes = 1 GB), falling back to StatFs on older APIs.
+     */
     fun getStorageReport(): Pair<String, JSONObject> {
-        val stat = StatFs(Environment.getDataDirectory().path)
-        val total = stat.totalBytes.coerceAtLeast(1L)
-        val available = stat.availableBytes
-        val used = (total - available).coerceAtLeast(0L)
-        val gb = 1024.0 * 1024.0 * 1024.0
+        var totalBytes = 0L
+        var freeBytes = 0L
+        var source = "StatFs"
 
-        val totalGb = String.format(Locale.US, "%.2f", total / gb)
-        val freeGb = String.format(Locale.US, "%.2f", available / gb)
-        val usedGb = String.format(Locale.US, "%.2f", used / gb)
-        val usedPct = ((used * 100.0) / total).toInt()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val ssm = appContext.getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
+                totalBytes = ssm.getTotalBytes(StorageManager.UUID_DEFAULT)
+                freeBytes = ssm.getFreeBytes(StorageManager.UUID_DEFAULT)
+                source = "StorageStatsManager"
+            }
+        }
+
+        if (totalBytes <= 0L) {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            totalBytes = stat.totalBytes.coerceAtLeast(1L)
+            freeBytes = stat.availableBytes
+        }
+
+        val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+        val decimalGb = 1_000_000_000.0
+
+        val totalGb = String.format(Locale.US, "%.1f", totalBytes / decimalGb)
+        val freeGb = String.format(Locale.US, "%.1f", freeBytes / decimalGb)
+        val usedGb = String.format(Locale.US, "%.1f", usedBytes / decimalGb)
+        val usedPct = ((usedBytes * 100.0) / totalBytes.coerceAtLeast(1L)).toInt()
 
         val json = JSONObject().apply {
             put("totalGb", totalGb)
             put("usedGb", usedGb)
             put("freeGb", freeGb)
             put("usedPercent", usedPct)
+            put("source", source)
         }
-        val msg = "Storage: $freeGb GB free out of $totalGb GB ($usedGb GB used, $usedPct%)."
+        val msg = "Phone storage: $usedGb GB used out of $totalGb GB ($freeGb GB free, $usedPct% full)."
         return msg to json
     }
 
@@ -72,7 +95,7 @@ class DeviceIntelligenceManager(private val appContext: Context) {
         } else hasImages
 
         if (!hasImages && !hasVideos) {
-            return "Media permission (Photos & Videos) is not granted. Allow it in App Info -> Permissions." to JSONObject().put("requiresPermission", true)
+            return "Photos & Videos permission is not granted. Allow it in App Info -> Permissions." to JSONObject().put("requiresPermission", true)
         }
 
         val imgCount = if (hasImages) countUri(MediaStore.Images.Media.EXTERNAL_CONTENT_URI) else -1

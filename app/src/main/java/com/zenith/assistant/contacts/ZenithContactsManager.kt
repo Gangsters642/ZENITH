@@ -3,6 +3,7 @@ package com.zenith.assistant.contacts
 import android.Manifest
 import android.content.ContentProviderOperation
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
@@ -115,8 +116,29 @@ class ZenithContactsManager(private val appContext: Context) {
         email: String = "",
         defaultCountryCode: String = "+92"
     ): ContactsOpResult {
+        val cleanNamePre = displayName.trim()
+        val normPre = normalizePhoneNumber(phoneNumber, defaultCountryCode)
         if (!hasReadPermission() || !hasWritePermission()) {
-            return ContactsOpResult(false, "READ_CONTACTS and WRITE_CONTACTS permissions are required.", requiresPermission = true)
+            // Smooth fallback: open Android Add Contact screen pre-filled so the user can save with 1 tap!
+            val opened = runCatching {
+                val intent = Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (cleanNamePre.isNotEmpty()) putExtra(ContactsContract.Intents.Insert.NAME, cleanNamePre)
+                    if (normPre.isNotEmpty()) putExtra(ContactsContract.Intents.Insert.PHONE, normPre)
+                    if (email.isNotBlank()) putExtra(ContactsContract.Intents.Insert.EMAIL, email.trim())
+                }
+                appContext.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            return if (opened) {
+                ContactsOpResult(
+                    success = true,
+                    requiresPermission = true,
+                    message = "Contacts permission abhi allow nahi thi, isliye maine Add Contact screen "$cleanNamePre" ($normPre) ke saath khol di hai — bas Save tap kar dein (ya Settings -> Automation -> Contacts mein allow kar dein)."
+                )
+            } else {
+                ContactsOpResult(false, "READ_CONTACTS and WRITE_CONTACTS permissions are required. Allow Contacts in Settings -> Automation.", requiresPermission = true)
+            }
         }
         val cleanName = displayName.trim()
         val normalized = normalizePhoneNumber(phoneNumber, defaultCountryCode)

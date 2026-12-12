@@ -45,6 +45,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import com.zenith.assistant.voice.ZenithWakeWordService
 import com.zenith.assistant.overlay.ZenithFloatingBubbleService
 import com.zenith.assistant.automation.ZenithAccessibilityService
@@ -1193,7 +1195,12 @@ private fun VipAutomationAndWakeHub(
     val accessibilityReady = ZenithAccessibilityService.isConnected()
     val overlayReady = Settings.canDrawOverlays(context)
     val micReady = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    val contactsReady = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED &&
+    var contactsPermTick by remember { mutableStateOf(0) }
+    val contactsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { contactsPermTick++ }
+    val contactsReady = (contactsPermTick >= 0) &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
     Column(
@@ -1323,13 +1330,19 @@ private fun VipAutomationAndWakeHub(
                 )
                 VipPermissionRow(
                     title = "Contacts (Read & Save)",
-                    subtitle = "Required for searching & saving contacts directly",
+                    subtitle = "Tap to allow direct contact saving & WhatsApp sync",
                     granted = contactsReady,
                     onOpen = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
+                        if (!contactsReady) {
+                            contactsPermLauncher.launch(
+                                arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+                            )
+                        } else {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
                     }
                 )
                 val notifReady = androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)

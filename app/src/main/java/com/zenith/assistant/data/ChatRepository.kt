@@ -94,7 +94,7 @@ class ChatRepository(
         }
     }
 
-    suspend fun sendMessage(text: String, settings: AppSettings): Result<SendMessageOutcome> {
+    suspend fun sendMessage(text: String, settings: AppSettings, systemDirectiveOverride: String? = null): Result<SendMessageOutcome> {
         val searchModeOn = ZenithLiveAgentBus.searchModeEnabled.value
         val deepThinkOn = ZenithLiveAgentBus.deepThinkEnabled.value
         if (searchModeOn || deepThinkOn) {
@@ -105,11 +105,18 @@ class ChatRepository(
             }
             ZenithLiveAgentBus.startProgress(lbl, if (searchModeOn) "Searching live web..." else "Deep thinking in progress...")
         }
-        val text = buildString {
-            if (searchModeOn) append("[LIVE WEB SEARCH MODE ON: MUST call web_search (and read_webpage if needed) to grab live info across websites, then provide a clean summary with source names.] ")
-            if (deepThinkOn) append("[DEEP THINKING MODE ON: Reason deeply step-by-step, check edge cases, and deliver a sharp, thorough response.] ")
-            append(text)
-        }
+        val combinedSystemDirective = buildString {
+            if (!systemDirectiveOverride.isNullOrBlank()) {
+                append(systemDirectiveOverride.trim())
+                append("\n")
+            }
+            if (searchModeOn) {
+                append("LIVE WEB SEARCH MODE ON: You MUST call web_search (and read_webpage if needed) to grab live data across websites, then provide a clean summary citing source domains.\n")
+            }
+            if (deepThinkOn) {
+                append("DEEP THINKING MODE ON: Reason deeply step-by-step, verify edge cases, and deliver a sharp, thorough answer.\n")
+            }
+        }.trim().takeIf { it.isNotEmpty() }
 
         val cleaned = text.trim()
         if (cleaned.isEmpty()) {
@@ -138,7 +145,7 @@ class ChatRepository(
         }
 
         val effectiveSettings = if (injectMemoryIntoPrompt) settings else settings.copy(memoryEnabled = false)
-        val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings)
+        val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
         val workingConversation = conversationDao.getMessages(convId).map { it.toDomain() }.toMutableList()
 
         val registeredToolSpecs = brainCore.toolRegistry.toAIToolSpecs()
@@ -168,7 +175,9 @@ class ChatRepository(
 
         // Real Brain Tool Execution Loop: supports BOTH native OpenAI tool_calls AND XML <zenith_tool_call>
         var round = 0
-        while (!isMock && round < 2) {
+        var lastCallSig = ""
+        var repeatCount = 0
+        while (!isMock && round < 10) {
             val nativeCalls = currentResponse.toolCalls.map { tc ->
                 val argsObj = runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() }
                 ParsedToolCall(toolName = tc.name, args = argsObj)
@@ -176,6 +185,14 @@ class ChatRepository(
             val xmlCalls = brainCore.extractToolCalls(finalRawText)
             val toolCalls = if (nativeCalls.isNotEmpty()) nativeCalls else xmlCalls
             if (toolCalls.isEmpty()) break
+            val sig = toolCalls.joinToString("|") { "${it.toolName}:${it.args}" }
+            if (sig == lastCallSig) {
+                repeatCount++
+                if (repeatCount >= 2) break
+            } else {
+                lastCallSig = sig
+                repeatCount = 0
+            }
 
             val executionResults = brainCore.executeToolCalls(toolCalls, convId)
             executionResults.forEach { r ->
@@ -195,13 +212,13 @@ class ChatRepository(
                 )
             )
 
-            val refreshedBrain = brainCore.prepareContext(cleaned, effectiveSettings)
+            val refreshedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
             val followUpRequest = AIRequest(
                 conversation = workingConversation,
                 settings = effectiveSettings,
                 memoryContext = refreshedBrain.retrievedMemories,
                 preparedSystemPrompt = refreshedBrain.systemPrompt,
-                availableTools = if (round == 0) registeredToolSpecs else emptyList()
+                availableTools = if (round < 9) registeredToolSpecs else emptyList()
             )
 
             val followUp = try {

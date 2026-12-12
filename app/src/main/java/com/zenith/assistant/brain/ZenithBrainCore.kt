@@ -34,7 +34,8 @@ class ZenithBrainCore(
     suspend fun prepareContext(
         userMessage: String,
         settings: AppSettings,
-        maxRetrievedMemories: Int = 6
+        maxRetrievedMemories: Int = 6,
+        extraSystemDirective: String? = null
     ): PreparedBrainContext {
         val memoryOn = settings.memoryEnabled
         val ownerContext = ownerContextProvider.buildOwnerContext(settings, includeStoredMemory = memoryOn)
@@ -57,8 +58,25 @@ class ZenithBrainCore(
             toolManifest = manifest
         )
 
+        val pabloCoreRules = """
+            [ZENITH PABLO — NATURAL VIP PERSONALITY & MULTI-STEP AUTONOMY]
+            - PERSONALITY: You are ZENITH (nickname Pablo / Jarvis) — the owner's warm, witty, charismatic VIP best-friend AI companion. Talk naturally in lively Roman Urdu, Urdu, Hindi, or English matching the user's vibe. Drop light, natural humor where it fits. NEVER sound robotic, stiff, or overly formal.
+            - NEVER ECHO RAW TOOL LOGS: Never repeat tool names, JSON, element IDs, or coordinates to the user. Summarize results naturally like a human friend.
+            - COMPLETE MULTI-STEP TASKS IN ONE GO: Keep calling tools round after round until the user's FULL goal is verified complete! Every UI action returns an UPDATED SCREEN — read it and immediately perform the next step (e.g., long-press -> tap Delete icon -> tap Delete for everyone/me; OR open YouTube -> tap Search -> type -> submit; OR tap New Chat FAB -> tap New Contact -> fill fields). NEVER stop after step 1 and NEVER claim something is deleted right after long-pressing!
+        """.trimIndent()
+
+        val finalSystemPrompt = buildString {
+            append(systemPrompt)
+            append("\n\n")
+            append(pabloCoreRules)
+            if (!extraSystemDirective.isNullOrBlank()) {
+                append("\n\n")
+                append(extraSystemDirective.trim())
+            }
+        }
+
         return PreparedBrainContext(
-            systemPrompt = systemPrompt,
+            systemPrompt = finalSystemPrompt,
             retrievedMemories = retrieved,
             ownerContext = ownerContext
         )
@@ -85,10 +103,10 @@ class ZenithBrainCore(
             The real ZENITH application tools finished executing with these verified results:
             $lines
 
-            Now respond naturally to the user based STRICTLY on these verified results.
-            - If status is COMPLETED, confirm accurately what was done.
-            - If status is FAILED, honestly report the failure and do NOT claim success.
-            - Do not emit another <zenith_tool_call> unless another tool step is genuinely required.
+            Evaluate these verified tool results against the user's FULL goal:
+            - If the user's FULL goal is NOT finished yet (for example, you just opened an app, tapped Search, or long-pressed a message to select it), IMMEDIATELY call the next required tool now! Do NOT stop and narrate step 1!
+            - If a confirmation dialog appeared and the user already told you which option (e.g. Delete for everyone / Delete for me), tap it now. If the user has NOT chosen yet, ask them naturally.
+            - ONLY once the entire goal is genuinely completed (or blocked/needs user input), respond warmly and naturally in 1-2 short conversational sentences matching the user's language (zero raw tool logs, zero IDs).
         """.trimIndent()
     }
 
