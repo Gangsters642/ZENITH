@@ -168,7 +168,7 @@ class ChatRepository(
     ): Result<SendMessageOutcome> {
         val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
         val rawHistory = conversationDao.getMessages(convId).map { it.toDomain() }
-        val isVoiceSession = !systemDirectiveOverride.isNullOrBlank()
+        val isVoiceSession = combinedSystemDirective?.contains("VOICE_COMPANION_MODE") == true
         val lowerCmd = cleaned.lowercase()
         val isFreshGreeting = lowerCmd in setOf("hi", "hello", "hey", "salam", "assalam o alaikum", "aoa", "kaise ho", "kya haal hai", "new chat", "new topic") ||
             lowerCmd.startsWith("hi ") || lowerCmd.startsWith("hello ") || lowerCmd.startsWith("salam ")
