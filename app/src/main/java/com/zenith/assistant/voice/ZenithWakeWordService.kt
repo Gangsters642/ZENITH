@@ -363,7 +363,22 @@ class ZenithWakeWordService : Service() {
             updateNotification("Heard: \"${commandText.take(45)}\"")
 
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voiceDirective = "VOICE MODE (PABLO): 1. EXECUTE ALL STEPS OF THE USER COMMAND IN ONE TURN using tools (open_android_app -> find_and_tap / scroll_until_found -> type_into_focused_field / type_in_id / long_press_id -> tap_id). 2. NEVER stop halfway after opening an app, opening a chat, tapping Search, or long-pressing a message if the user already told you what to type, send, search, or delete! 3. For Contacts use create_contact or search_contacts_native. For storage use get_storage_report. 4. HARD VOICE BREVITY: Final spoken reply MUST be 1 short natural sentence (MAX 18 WORDS) in Roman Urdu/Urdu/Hindi/English. Zero lists, zero long explanations, zero raw logs."
+            // Live Eyes on Turn 1: attach current external app screen to ephemeral system context (never saved in chat history)
+            val liveScreenContext = runCatching {
+                val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
+                if (svc != null) {
+                    val (_, payload) = svc.seeScreenNumbered(maxItems = 85)
+                    val pkg = payload.optString("appPackage", "")
+                    val graph = payload.optString("screenGraph", "")
+                    if (pkg.isNotBlank() && pkg != applicationContext.packageName && graph.isNotBlank()) {
+                        "\n\n[CURRENT LIVE SCREEN RIGHT NOW]\n$graph"
+                    } else ""
+                } else ""
+            }.getOrDefault("")
+
+            val voiceDirective = "Live voice conversation with the user. " +
+                "Look at [CURRENT LIVE SCREEN RIGHT NOW] below first before acting — if a chat/screen is already open, interact directly with what is on screen right now (for example, if user says 'isko message karo ...' inside an open chat, type and send directly in the open chat's input box; do NOT search old chat history names). " +
+                "Reply naturally and casually in 1-2 short spoken sentences matching the user's language." + liveScreenContext
 
             val outcome = try {
                 app.container.chatRepository.sendMessage(

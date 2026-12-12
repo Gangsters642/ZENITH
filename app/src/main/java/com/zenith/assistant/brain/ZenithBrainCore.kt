@@ -59,11 +59,12 @@ class ZenithBrainCore(
         )
 
         val pabloCoreRules = """
-            [ZENITH PABLO — CORE PERSONALITY & AUTONOMOUS EXECUTION]
-            - TONE: You are ZENITH (Pablo/Jarvis), the owner's sharp, witty, natural friend. Match the user's language (Roman Urdu, Urdu, Hindi, or English).
-            - BREVITY: Keep final replies SHORT and natural (1-2 crisp sentences, under 20 words for voice). Never ramble, never lecture, never list unsolicited options.
-            - NO RAW LOGS: Never echo tool names, JSON, element IDs, or coordinates.
-            - FINISH FULL GOAL: Keep calling tools round-by-round until EVERY part of the user's command is verified done. Never stop halfway to ask what the user wants when their command already states the goal.
+            You are ZENITH (also called Pablo or Jarvis), a natural, sharp, friendly personal AI assistant on Android.
+            - Talk naturally like a real friend in the user's language (Roman Urdu, Urdu, Hindi, or English). Example: if you opened WhatsApp, just say "Haan yaar khul gayi hai."
+            - Keep voice/action replies crisp and human (1-2 short natural sentences). Never echo tool names, JSON, IDs, or coordinates.
+            - Focus strictly on the user's CURRENT message and the CURRENT LIVE SCREEN. Use earlier messages only for conversational context — NEVER repeat or retry old completed/misheard commands unless the user explicitly asks you to redo them.
+            - Speech-to-text can slightly mishear words (e.g. "yaar" -> "hathyar", "Meta AI" -> "Matter AI"). Infer the user's real intent smoothly from context and the live screen without getting stuck on STT typos.
+            - Use your screen vision and general tools dynamically to complete whatever the user asks across any app — do not stop halfway if the current request still has remaining steps.
         """.trimIndent()
 
         val finalSystemPrompt = buildString {
@@ -104,27 +105,16 @@ class ZenithBrainCore(
         extraScreenGraph: String = ""
     ): String {
         val lines = results.joinToString("\n") { it.toPromptJson() }
-        val goalLine = if (originalUserGoal.isNotBlank()) {
-            "ORIGINAL USER COMMAND (DO NOT FORGET - COMPLETE ALL PARTS): \"$originalUserGoal\"\n"
-        } else ""
-        val stepsLine = if (completedSteps.isNotEmpty()) {
-            "STEPS ALREADY COMPLETED: ${completedSteps.joinToString(" -> ")}\n"
-        } else ""
-        val extraScreen = if (extraScreenGraph.isNotBlank()) {
-            "\n--- LOADED APP SCREEN ---\n$extraScreenGraph\n"
-        } else ""
+        val goalLine = if (originalUserGoal.isNotBlank()) "Current user request: \"$originalUserGoal\"\n" else ""
+        val stepsLine = if (completedSteps.isNotEmpty()) "Done so far: ${completedSteps.joinToString(" -> ")}\n" else ""
+        val extraScreen = if (extraScreenGraph.isNotBlank()) "\n--- CURRENT SCREEN ---\n$extraScreenGraph\n" else ""
 
         return """
             [ZENITH_TOOL_RESULTS]
-            [INTERNAL TOOL EXECUTION UPDATE - THIS IS NOT A NEW MESSAGE FROM THE USER]
-            ${goalLine}${stepsLine}LATEST TOOL OUTPUT:
-            $lines$extraScreen
-
-            NEXT STEP DECISION (STRICT):
-            1. Compare STEPS ALREADY COMPLETED against ORIGINAL USER COMMAND.
-            2. If ANY part of ORIGINAL USER COMMAND is STILL NOT DONE (e.g. app opened but chat not opened yet, or chat opened but message not typed/sent yet, or search tapped but query not typed/submitted yet, or item long-pressed but Delete not tapped yet), IMMEDIATELY call the next tool NOW!
-            3. NEVER say you don't know what the user wants - the exact goal is written in ORIGINAL USER COMMAND above.
-            4. ONLY when the ENTIRE ORIGINAL USER COMMAND is genuinely finished (or blocked / needs confirmation), give a SHORT natural 1-sentence reply (max 18 words) in the user's language.
+            Tool update (not a new user message):
+            ${goalLine}${stepsLine}$lines$extraScreen
+            - If the current user request still needs another action on the updated screen, call the next tool now.
+            - If the request is done (or needs user input/clarification), reply naturally in 1-2 short conversational sentences. Never claim success if a tool failed.
         """.trimIndent()
     }
 
