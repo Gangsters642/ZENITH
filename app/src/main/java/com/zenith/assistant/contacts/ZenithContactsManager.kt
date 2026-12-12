@@ -134,7 +134,7 @@ class ZenithContactsManager(private val appContext: Context) {
                 ContactsOpResult(
                     success = true,
                     requiresPermission = true,
-                    message = "Contacts permission abhi allow nahi thi, isliye maine Add Contact screen "$cleanNamePre" ($normPre) ke saath khol di hai — bas Save tap kar dein (ya Settings -> Automation -> Contacts mein allow kar dein)."
+                    message = "Contacts permission abhi allow nahi thi, isliye maine Add Contact screen '$cleanNamePre' ($normPre) ke saath khol di hai - bas Save tap kar dein (ya Settings mein Contacts allow kar dein)."
                 )
             } else {
                 ContactsOpResult(false, "READ_CONTACTS and WRITE_CONTACTS permissions are required. Allow Contacts in Settings -> Automation.", requiresPermission = true)
