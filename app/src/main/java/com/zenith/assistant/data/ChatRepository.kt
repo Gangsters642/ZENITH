@@ -146,7 +146,14 @@ class ChatRepository(
 
         val effectiveSettings = if (injectMemoryIntoPrompt) settings else settings.copy(memoryEnabled = false)
         val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
-        val workingConversation = conversationDao.getMessages(convId).map { it.toDomain() }.toMutableList()
+        val rawHistory = conversationDao.getMessages(convId).map { it.toDomain() }
+        val slicedHistory = if (!systemDirectiveOverride.isNullOrBlank()) rawHistory.takeLast(6) else rawHistory.takeLast(18)
+        val workingConversation = slicedHistory.map { msg ->
+            if (msg.sender == MessageSender.USER && (msg.content.startsWith("[ZENITH") || msg.content.startsWith("[LIVE WEB"))) {
+                val stripped = msg.content.substringAfter("] ", msg.content).trim()
+                msg.copy(content = stripped.ifEmpty { msg.content })
+            } else msg
+        }.toMutableList()
 
         val registeredToolSpecs = brainCore.toolRegistry.toAIToolSpecs()
         val firstRequest = AIRequest(
@@ -175,6 +182,7 @@ class ChatRepository(
 
         // Real Brain Tool Execution Loop: supports BOTH native OpenAI tool_calls AND XML <zenith_tool_call>
         var round = 0
+        val completedStepsLog = mutableListOf<String>()
         var lastCallSig = ""
         var repeatCount = 0
         while (!isMock && round < 10) {
@@ -200,14 +208,45 @@ class ChatRepository(
                 toolNotices.add("[$tag: ${r.toolName}] ${r.summary}")
             }
 
-            val assistantCallSummary = finalRawText.ifBlank {
-                "Invoked ZENITH tools: ${toolCalls.joinToString(", ") { it.toolName }}"
+            executionResults.forEach { r ->
+                val st = if (r.status == ToolExecutionStatus.COMPLETED) "OK" else "FAILED"
+                completedStepsLog.add("${r.toolName}($st)")
             }
+
+            // If an app was just launched, wait 1s for it to render and capture its fresh screen automatically
+            var launchedAppScreen = ""
+            if (executionResults.any { it.toolName == "open_android_app" && it.status == ToolExecutionStatus.COMPLETED }) {
+                kotlinx.coroutines.delay(1000L)
+                val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
+                if (svc != null) {
+                    val (_, payload) = svc.seeScreenNumbered(maxItems = 85)
+                    launchedAppScreen = payload.optString("screenGraph", "")
+                }
+            }
+
+            // Collapse older screen dumps in workingConversation so only the latest screen stays in focus
+            for (idx in workingConversation.indices) {
+                val m = workingConversation[idx]
+                if (m.content.contains("--- UPDATED SCREEN ---") || m.content.contains("--- LOADED APP SCREEN ---")) {
+                    val compact = m.content
+                        .substringBefore("--- UPDATED SCREEN ---")
+                        .substringBefore("--- LOADED APP SCREEN ---")
+                        .trim() + " [older screen omitted]"
+                    workingConversation[idx] = m.copy(content = compact)
+                }
+            }
+
+            val assistantCallSummary = "Executed tool(s): ${toolCalls.joinToString(", ") { "${it.toolName}(${it.args})" }}"
             workingConversation.add(ChatMessage(conversationId = convId, content = assistantCallSummary, sender = MessageSender.AI))
             workingConversation.add(
                 ChatMessage(
                     conversationId = convId,
-                    content = brainCore.formatToolResultsForBrain(executionResults),
+                    content = brainCore.formatToolResultsForBrain(
+                        results = executionResults,
+                        originalUserGoal = cleaned,
+                        completedSteps = completedStepsLog,
+                        extraScreenGraph = launchedAppScreen
+                    ),
                     sender = MessageSender.USER
                 )
             )

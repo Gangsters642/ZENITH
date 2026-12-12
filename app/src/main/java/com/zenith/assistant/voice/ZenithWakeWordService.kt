@@ -363,7 +363,7 @@ class ZenithWakeWordService : Service() {
             updateNotification("Heard: \"${commandText.take(45)}\"")
 
             val settings = app.container.settingsRepository.settingsFlow.first()
-            val voiceDirective = "[ZENITH PABLO — UNIVERSAL MULTI-STEP AUTOPILOT AGENT: 1) COMPLETE THE ENTIRE GOAL IN ONE TURN — NEVER STOP AFTER STEP 1: Every tap_id, find_and_tap, long_press_id, type_in_id, type_into_focused_field, swipe_element, and scroll_until_found ALREADY returns the UPDATED SCREEN! Keep chaining tools in the SAME turn until the user FULL goal is verified complete! - EXAMPLE (YouTube / Chrome / Play Store / Any App Search): If user says search X in YouTube -> tap Search -> read UPDATED SCREEN -> IMMEDIATELY call type_into_focused_field(text=X, submit=true) in the SAME turn -> verify search results appeared! NEVER stop after tapping Search to say search pe click kar diya! - EXAMPLE (WhatsApp / Any App Delete): long_press_id ONLY selects the item -> read UPDATED SCREEN -> IMMEDIATELY tap Delete/Trash icon -> if user specified Delete for everyone or Delete for me, tap it immediately; otherwise ask which one! - EXAMPLE (Add Contact): For direct phone/WhatsApp-synced save, confirm name & number and call create_contact(displayName, phoneNumber). For WhatsApp UI New Contact, tap bottom-right FAB -> New contact -> read visible fields -> ask missing details -> fill with type_in_id -> Save -> verify via search_contacts_native if asked! 2) UNIVERSAL & NATIVE TOOLS: Prefer native tools first (get_storage_report, get_network_status, get_media_summary, create_contact, search_contacts_native, reply_to_notification, open_url, open_android_settings, read_clipboard, write_clipboard, web_search, read_webpage). Use scroll_until_found when an item is below screen. 3) HONESTY & CONSTRAINTS: Obey send mat karna (submit=false). If find_and_tap reports Ambiguous match, ask user which contact. If a tool requires confirmationToken, ask approval first. 4) VIP PABLO STYLE: Reply warmly in 1-2 short natural sentences matching Roman Urdu/Urdu/Hindi/English. Never repeat raw tool logs or IDs.]"
+            val voiceDirective = "VOICE MODE (PABLO): 1. EXECUTE ALL STEPS OF THE USER COMMAND IN ONE TURN using tools (open_android_app -> find_and_tap / scroll_until_found -> type_into_focused_field / type_in_id / long_press_id -> tap_id). 2. NEVER stop halfway after opening an app, opening a chat, tapping Search, or long-pressing a message if the user already told you what to type, send, search, or delete! 3. For Contacts use create_contact or search_contacts_native. For storage use get_storage_report. 4. HARD VOICE BREVITY: Final spoken reply MUST be 1 short natural sentence (MAX 18 WORDS) in Roman Urdu/Urdu/Hindi/English. Zero lists, zero long explanations, zero raw logs."
 
             val outcome = try {
                 app.container.chatRepository.sendMessage(
@@ -431,12 +431,21 @@ class ZenithWakeWordService : Service() {
     }
 
     private fun sanitizeSpokenReply(raw: String): String {
-        val cleaned = raw
-            .replace(Regex("\\[[^\\]]{15,}\\]"), "")
+        var cleaned = raw
+            .replace(Regex("\\*+|`|#+"), "")
+            .replace(Regex("\\[[^\\]]{12,}\\]"), "")
             .replace(Regex("(?i)(tapped element \\[\\d+\\][^.!\\n]*[.!]?|long-pressed element \\[\\d+\\][^.!\\n]*[.!]?|tool_result[^\\n]*|executed global action[^.!\\n]*[.!]?)"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        return if (cleaned.isNotBlank()) cleaned else "Ho gaya boss, aage batayein!"
+        if (cleaned.isBlank()) return "Ho gaya boss!"
+        val sentences = cleaned.split(Regex("(?<=[.!?۔])\\s+")).filter { it.isNotBlank() }
+        if (sentences.size > 2) {
+            cleaned = sentences.take(2).joinToString(" ")
+        }
+        if (cleaned.length > 210) {
+            cleaned = cleaned.take(207).substringBeforeLast(" ").ifBlank { cleaned.take(207) } + "."
+        }
+        return cleaned
     }
 
     private fun releaseRecognizer() {
