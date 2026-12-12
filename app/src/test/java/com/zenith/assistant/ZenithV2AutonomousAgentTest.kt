@@ -9,6 +9,10 @@ import com.zenith.assistant.agent.ConfirmationDecision
 import com.zenith.assistant.agent.ToolArgumentValidator
 import com.zenith.assistant.agent.withScopedTools
 import com.zenith.assistant.automation.ZenithAccessibilityService
+import com.zenith.assistant.brain.MasterMindBrain
+import com.zenith.assistant.brain.OwnerContext
+import com.zenith.assistant.domain.model.MemoryCategory
+import com.zenith.assistant.domain.model.MemoryItem
 import com.zenith.assistant.contacts.ZenithContactsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -165,5 +169,24 @@ class ZenithV2AutonomousAgentTest {
         AgentTaskStateTracker.complete("Flashlight ON", verified = true)
         assertTrue(AgentTaskStateTracker.state.value.verified)
         assertEquals(AgentPhase.COMPLETED, AgentTaskStateTracker.state.value.phase)
+    }
+
+    @Test
+    fun masterMindBrain_includesCreatorIdentityAndMemories() {
+        val owner = OwnerContext(
+            profileLines = listOf("Owner builds Android AI apps"),
+            preferenceLines = listOf("Prefers Roman Urdu")
+        )
+        val mem = listOf(
+            MemoryItem(
+                id = "m1",
+                content = "Favorite drink is doodh patti chai",
+                category = MemoryCategory.PREFERENCE
+            )
+        )
+        val prompt = MasterMindBrain.buildMasterSystemHeader(owner, mem, isVoiceMode = true)
+        assertTrue(prompt.contains("Muhammad Naeem"))
+        assertTrue(prompt.contains("doodh patti chai"))
+        assertTrue(prompt.contains("web_search"))
     }
 }

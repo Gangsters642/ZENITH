@@ -147,7 +147,7 @@ class ChatRepository(
         val effectiveSettings = if (injectMemoryIntoPrompt) settings else settings.copy(memoryEnabled = false)
         val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
         val rawHistory = conversationDao.getMessages(convId).map { it.toDomain() }
-        val slicedHistory = if (!systemDirectiveOverride.isNullOrBlank()) rawHistory.takeLast(6) else rawHistory.takeLast(18)
+        val slicedHistory = if (!systemDirectiveOverride.isNullOrBlank()) rawHistory.takeLast(12) else rawHistory.takeLast(22)
         val workingConversation = slicedHistory.map { msg ->
             if (msg.sender == MessageSender.USER && (msg.content.startsWith("[ZENITH") || msg.content.startsWith("[LIVE WEB"))) {
                 val stripped = msg.content.substringAfter("] ", msg.content).trim()

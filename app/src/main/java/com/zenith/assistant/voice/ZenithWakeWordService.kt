@@ -363,22 +363,26 @@ class ZenithWakeWordService : Service() {
             updateNotification("Heard: \"${commandText.take(45)}\"")
 
             val settings = app.container.settingsRepository.settingsFlow.first()
-            // Live Eyes on Turn 1: attach current external app screen to ephemeral system context (never saved in chat history)
+            // Passive Screen Context: gives eyes on external apps ONLY when user asks about the screen or an app task
             val liveScreenContext = runCatching {
                 val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
                 if (svc != null) {
-                    val (_, payload) = svc.seeScreenNumbered(maxItems = 85)
+                    val (_, payload) = svc.seeScreenNumbered(maxItems = 60)
                     val pkg = payload.optString("appPackage", "")
                     val graph = payload.optString("screenGraph", "")
                     if (pkg.isNotBlank() && pkg != applicationContext.packageName && graph.isNotBlank()) {
-                        "\n\n[CURRENT LIVE SCREEN RIGHT NOW]\n$graph"
+                        "\n\n[PASSIVE BACKGROUND SCREEN - Active App: $pkg]\n" +
+                            "IMPORTANT: Ignore this background screen completely if the user is just chatting, greeting, or asking a general/research question. " +
+                            "Use it ONLY if the user asks to interact with the screen or refers to what is currently open.\n$graph"
                     } else ""
                 } else ""
             }.getOrDefault("")
 
-            val voiceDirective = "Live voice conversation with the user. " +
-                "Look at [CURRENT LIVE SCREEN RIGHT NOW] below first before acting — if a chat/screen is already open, interact directly with what is on screen right now (for example, if user says 'isko message karo ...' inside an open chat, type and send directly in the open chat's input box; do NOT search old chat history names). " +
-                "Reply naturally and casually in 1-2 short spoken sentences matching the user's language." + liveScreenContext
+            val voiceDirective = "VOICE_COMPANION_MODE\n" +
+                "You are speaking live with your creator via voice. Be warm, natural, sharp, and genuine — like his own intelligent friend. " +
+                "If he asks about any topic, news, or information, use web_search (and read_webpage if helpful) to research and explain clearly. " +
+                "If he asks to perform any action on his phone/apps, execute it dynamically using your tools and tell him honestly if anything fails." +
+                liveScreenContext
 
             val outcome = try {
                 app.container.chatRepository.sendMessage(
@@ -392,7 +396,7 @@ class ZenithWakeWordService : Service() {
 
             val rawReply = outcome.fold(
                 onSuccess = { it.aiMessage.content },
-                onFailure = { "Sorry boss, connection ya API issue aa gaya." }
+                onFailure = { err -> "Yaar abhi AI server se connect nahi ho saka (${err.localizedMessage?.take(55) ?: "network issue"}), zara API ya net check karna." }
             )
             val replyText = sanitizeSpokenReply(rawReply)
 
@@ -448,17 +452,17 @@ class ZenithWakeWordService : Service() {
     private fun sanitizeSpokenReply(raw: String): String {
         var cleaned = raw
             .replace(Regex("\\*+|`|#+"), "")
-            .replace(Regex("\\[[^\\]]{12,}\\]"), "")
+            .replace(Regex("\\[[^\\]]{14,}\\]"), "")
             .replace(Regex("(?i)(tapped element \\[\\d+\\][^.!\\n]*[.!]?|long-pressed element \\[\\d+\\][^.!\\n]*[.!]?|tool_result[^\\n]*|executed global action[^.!\\n]*[.!]?)"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (cleaned.isBlank()) return "Ho gaya boss!"
+        if (cleaned.isBlank()) return "Sorry yaar, mujhe sahi response nahi mila — ek baar phir batana?"
         val sentences = cleaned.split(Regex("(?<=[.!?۔])\\s+")).filter { it.isNotBlank() }
-        if (sentences.size > 2) {
-            cleaned = sentences.take(2).joinToString(" ")
+        if (sentences.size > 4) {
+            cleaned = sentences.take(4).joinToString(" ")
         }
-        if (cleaned.length > 210) {
-            cleaned = cleaned.take(207).substringBeforeLast(" ").ifBlank { cleaned.take(207) } + "."
+        if (cleaned.length > 420) {
+            cleaned = cleaned.take(417).substringBeforeLast(" ").ifBlank { cleaned.take(417) } + "."
         }
         return cleaned
     }

@@ -42,8 +42,15 @@ class ZenithBrainCore(
 
         val retrieved = if (memoryOn) {
             val ownerContents = (ownerContext.profileLines + ownerContext.preferenceLines).toSet()
-            memoryManager.retrieveRelevantContext(userMessage, maxItems = maxRetrievedMemories)
+            val queryMemories = memoryManager.retrieveRelevantContext(userMessage, maxItems = maxRetrievedMemories.coerceAtLeast(8))
+            val anchorMemories = memoryManager.retrieveRelevantContext(
+                "creator owner name preference personal project favorite habit friend goal",
+                maxItems = 6
+            )
+            (queryMemories + anchorMemories)
+                .distinctBy { it.id }
                 .filterNot { it.content in ownerContents }
+                .take(12)
         } else {
             emptyList()
         }
@@ -58,22 +65,20 @@ class ZenithBrainCore(
             toolManifest = manifest
         )
 
-        val pabloCoreRules = """
-            You are ZENITH (also called Pablo or Jarvis), a natural, sharp, friendly personal AI assistant on Android.
-            - Talk naturally like a real friend in the user's language (Roman Urdu, Urdu, Hindi, or English). Example: if you opened WhatsApp, just say "Haan yaar khul gayi hai."
-            - Keep voice/action replies crisp and human (1-2 short natural sentences). Never echo tool names, JSON, IDs, or coordinates.
-            - Focus strictly on the user's CURRENT message and the CURRENT LIVE SCREEN. Use earlier messages only for conversational context — NEVER repeat or retry old completed/misheard commands unless the user explicitly asks you to redo them.
-            - Speech-to-text can slightly mishear words (e.g. "yaar" -> "hathyar", "Meta AI" -> "Matter AI"). Infer the user's real intent smoothly from context and the live screen without getting stuck on STT typos.
-            - Use your screen vision and general tools dynamically to complete whatever the user asks across any app — do not stop halfway if the current request still has remaining steps.
-        """.trimIndent()
+        val isVoice = extraSystemDirective?.contains("VOICE_COMPANION_MODE") == true
+        val masterHeader = MasterMindBrain.buildMasterSystemHeader(
+            ownerContext = ownerContext,
+            coreMemories = retrieved,
+            isVoiceMode = isVoice
+        )
 
         val finalSystemPrompt = buildString {
+            append(masterHeader)
+            append("\n\n=== TECHNICAL CAPABILITIES & TOOL PROTOCOLS ===\n")
             append(systemPrompt)
-            append("\n\n")
-            append(pabloCoreRules)
             if (!extraSystemDirective.isNullOrBlank()) {
-                append("\n\n")
-                append(extraSystemDirective.trim())
+                append("\n\n=== LIVE SESSION CONTEXT ===\n")
+                append(extraSystemDirective.replace("VOICE_COMPANION_MODE", "").trim())
             }
         }
 
@@ -106,15 +111,16 @@ class ZenithBrainCore(
     ): String {
         val lines = results.joinToString("\n") { it.toPromptJson() }
         val goalLine = if (originalUserGoal.isNotBlank()) "Current user request: \"$originalUserGoal\"\n" else ""
-        val stepsLine = if (completedSteps.isNotEmpty()) "Done so far: ${completedSteps.joinToString(" -> ")}\n" else ""
-        val extraScreen = if (extraScreenGraph.isNotBlank()) "\n--- CURRENT SCREEN ---\n$extraScreenGraph\n" else ""
+        val stepsLine = if (completedSteps.isNotEmpty()) "Completed so far: ${completedSteps.joinToString(" -> ")}\n" else ""
+        val extraScreen = if (extraScreenGraph.isNotBlank()) "\n--- UPDATED APP SCREEN ---\n$extraScreenGraph\n" else ""
 
         return """
             [ZENITH_TOOL_RESULTS]
-            Tool update (not a new user message):
+            Internal tool update (not a new user message):
             ${goalLine}${stepsLine}$lines$extraScreen
-            - If the current user request still needs another action on the updated screen, call the next tool now.
-            - If the request is done (or needs user input/clarification), reply naturally in 1-2 short conversational sentences. Never claim success if a tool failed.
+            - If the current user request still has remaining steps on the updated screen, call the next tool now.
+            - If a tool FAILED, either try a smarter alternative tool OR tell your creator honestly and naturally why it could not be done (never stay silent or pretend it succeeded).
+            - Once the request is complete, reply warmly and naturally in your own words without repeating tool logs or IDs.
         """.trimIndent()
     }
 
