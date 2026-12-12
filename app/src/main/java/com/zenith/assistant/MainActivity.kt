@@ -3,7 +3,12 @@ package com.zenith.assistant
 import android.os.Bundle
 import android.provider.Settings
 import androidx.lifecycle.lifecycleScope
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import com.zenith.assistant.overlay.ZenithFloatingBubbleService
+import com.zenith.assistant.voice.ZenithWakeWordService
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
@@ -24,6 +29,9 @@ class MainActivity : ComponentActivity() {
             val cfg = app.container.settingsRepository.settingsFlow.first()
             if (cfg.floatingBubbleEnabled && Settings.canDrawOverlays(this@MainActivity)) {
                 ZenithFloatingBubbleService.start(this@MainActivity)
+                }
+                if (cfg.wakeWordEnabled && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    runCatching { ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, ZenithWakeWordService::class.java)) }
             }
         }
         enableEdgeToEdge()

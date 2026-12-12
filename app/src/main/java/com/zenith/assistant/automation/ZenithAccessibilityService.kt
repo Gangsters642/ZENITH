@@ -6,6 +6,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -18,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,7 +30,8 @@ import kotlin.coroutines.resume
 class ZenithAccessibilityService : AccessibilityService() {
 
     private val indexedBounds = ConcurrentHashMap<Int, Rect>()
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     @Volatile
     private var autoScrollJob: Job? = null
@@ -40,7 +44,7 @@ class ZenithAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Keep lightweight & crash-proof so Android 15 never marks service as "Not working"
+        // Zero work here so Android 15 never flags ZENITH Accessibility as "Not working"
     }
 
     override fun onInterrupt() {
@@ -63,6 +67,10 @@ class ZenithAccessibilityService : AccessibilityService() {
         return SENSITIVE_PACKAGE_KEYWORDS.any { low.contains(it) }
     }
 
+    /**
+     * ALWAYS runs on Dispatchers.Main.immediate with mainHandler so Android 15 never crashes
+     * AccessibilityService with a missing worker-thread Looper ("Not working" root-cause fix).
+     */
     private suspend fun dispatchGestureAwait(
         gesture: GestureDescription,
         timeoutMs: Long
@@ -70,37 +78,118 @@ class ZenithAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return false to "Touch gestures require Android 7+."
         }
-        return runCatching {
-            val result = withTimeoutOrNull(timeoutMs) {
-                suspendCancellableCoroutine<Pair<Boolean, String>> { cont ->
-                    val callback = object : GestureResultCallback() {
-                        override fun onCompleted(gestureDescription: GestureDescription?) {
-                            if (cont.isActive) cont.resume(true to "completed")
-                        }
+        return withContext(Dispatchers.Main.immediate) {
+            runCatching {
+                val result = withTimeoutOrNull(timeoutMs) {
+                    suspendCancellableCoroutine<Pair<Boolean, String>> { cont ->
+                        val callback = object : GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(true to "completed")
+                            }
 
-                        override fun onCancelled(gestureDescription: GestureDescription?) {
-                            if (cont.isActive) cont.resume(false to "Gesture cancelled by system or touch.")
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(false to "Gesture cancelled by system or touch.")
+                            }
                         }
-                    }
-                    val dispatched = dispatchGesture(gesture, callback, null)
-                    if (!dispatched && cont.isActive) {
-                        cont.resume(false to "Android rejected gesture dispatch. Check Accessibility Service.")
+                        val dispatched = dispatchGesture(gesture, callback, mainHandler)
+                        if (!dispatched && cont.isActive) {
+                            cont.resume(false to "Android rejected gesture dispatch. Check Accessibility.")
+                        }
                     }
                 }
+                result ?: (false to "Gesture timed out after ${timeoutMs}ms.")
+            }.getOrElse { err ->
+                false to "Gesture error: ${err.localizedMessage ?: "unknown"}"
             }
-            result ?: (false to "Gesture timed out after ${timeoutMs}ms.")
-        }.getOrElse { err ->
-            false to "Gesture error: ${err.localizedMessage ?: "unknown"}"
         }
     }
 
-    private suspend fun observeAfterAction(settleMs: Long = 240L, maxItems: Int = 95): String {
-        delay(settleMs)
+    /**
+     * Compact Interactive-Controls-Only snapshot for multi-step chaining.
+     * Excludes long chat paragraphs & video feed descriptions so the AI NEVER starts summarizing
+     * Meta AI chats or YouTube feeds uninvited!
+     */
+    fun seeInteractiveControlsOnly(maxItems: Int = 36): String {
         return runCatching {
-            val (_, payload) = seeScreenNumbered(maxItems = maxItems)
-            val graph = payload.optString("screenGraph", "")
-            if (graph.isNotBlank()) "\n--- UPDATED SCREEN ---\n$graph" else ""
+            val root = rootInActiveWindow ?: return ""
+            val pkg = root.packageName?.toString().orEmpty()
+            if (isSensitivePackage(pkg)) return ""
+
+            indexedBounds.clear()
+            val dm = resources.displayMetrics
+            val screenW = dm.widthPixels.coerceAtLeast(1)
+            val screenH = dm.heightPixels.coerceAtLeast(1)
+            val density = dm.density.coerceAtLeast(1f)
+
+            data class Ctrl(val label: String, val role: String, val rect: Rect, val priority: Int, val cy: Int, val cx: Int)
+            val found = mutableListOf<Ctrl>()
+            val seen = HashSet<String>()
+            val rect = Rect()
+
+            fun walk(node: AccessibilityNodeInfo?) {
+                if (node == null || found.size >= 160) return
+                if (node.isVisibleToUser && !node.isPassword) {
+                    val text = node.text?.toString()?.trim().orEmpty()
+                    val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                    val resHint = node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ')?.trim().orEmpty()
+                    val combined = "$text $desc $resHint".lowercase()
+                    val cls = node.className?.toString()?.lowercase().orEmpty()
+                    val isImg = cls.contains("imageview") || cls.contains("imagebutton")
+                    val isBtn = cls.contains("button") || node.isClickable || node.isEditable
+
+                    val isThreeDot = THREE_DOT_KEYWORDS.any { combined.contains(it) }
+                    val isAction = ACTION_CONTROL_KEYWORDS.any { combined.contains(it) }
+
+                    // Keep interactive controls, menus, input boxes, dialogs, short buttons (<= 44 chars). Skip chat/video prose!
+                    val label = text.ifEmpty { desc.ifEmpty { resHint } }
+                    val isShortControl = label.isNotEmpty() && label.length <= 44 && (isBtn || isImg || isThreeDot || isAction)
+                    if (isShortControl || node.isEditable || isThreeDot) {
+                        node.getBoundsInScreen(rect)
+                        if (!rect.isEmpty && rect.width() > 6 && rect.height() > 6) {
+                            val role = when {
+                                node.isEditable -> "INPUT"
+                                isThreeDot -> "3-DOT"
+                                isAction -> "ACTION"
+                                cls.contains("button") -> "BTN"
+                                else -> "ITEM"
+                            }
+                            val prio = when (role) {
+                                "INPUT" -> 100
+                                "3-DOT" -> 99
+                                "ACTION" -> 98
+                                "BTN" -> 90
+                                else -> if (rect.centerY() < screenH * 0.14f || rect.centerY() > screenH * 0.84f) 88 else 65
+                            }
+                            val key = "$role|${label.take(30)}@${rect.centerX() / 24},${rect.centerY() / 24}"
+                            if (seen.add(key)) {
+                                found.add(Ctrl(label.take(44), role, Rect(rect), prio, rect.centerY(), rect.centerX()))
+                            }
+                        }
+                    }
+                }
+                for (i in 0 until node.childCount) walk(node.getChild(i))
+            }
+
+            walk(root)
+            val top = found.sortedWith(compareByDescending<Ctrl> { it.priority }.thenBy { it.cy }).take(maxItems)
+            if (top.isEmpty()) return ""
+
+            val sb = StringBuilder()
+            sb.append("[UI CONTROLS ONLY (app=$pkg) - FOR NEXT TOOL STEP ONLY, NEVER READ ALOUD TO USER]\n")
+            top.forEachIndexed { idx, item ->
+                val id = idx + 1
+                indexedBounds[id] = item.rect
+                sb.append("[").append(id).append("] ").append(item.label).append(" <").append(item.role).append(">  ")
+                if ((idx + 1) % 3 == 0) sb.append("\n")
+            }
+            sb.toString().trim()
         }.getOrDefault("")
+    }
+
+    private suspend fun observeControlsAfterAction(settleMs: Long = 220L): String {
+        delay(settleMs)
+        val map = seeInteractiveControlsOnly(maxItems = 32)
+        return if (map.isNotBlank()) "\n$map" else ""
     }
 
     fun startAutoScrollFeed(
@@ -122,10 +211,7 @@ class ZenithAccessibilityService : AccessibilityService() {
                     if (i < total) delay(sec * 1000L)
                 }
             }
-            AutomationActionResult(
-                true,
-                message = "Started auto-scrolling $cleanDir every ${sec}s (up to $total times). Stops automatically on any new command."
-            )
+            AutomationActionResult(true, message = "Auto-scroll started ($cleanDir every ${sec}s).")
         }.getOrElse {
             AutomationActionResult(false, message = "Could not start auto-scroll: ${it.localizedMessage}")
         }
@@ -135,10 +221,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         val wasActive = autoScrollJob?.isActive == true
         autoScrollJob?.cancel()
         autoScrollJob = null
-        return AutomationActionResult(
-            true,
-            message = if (wasActive) "Stopped auto-scrolling." else "Auto-scroll was not running."
-        )
+        return AutomationActionResult(true, message = if (wasActive) "Auto-scroll stopped." else "Not scrolling.")
     }
 
     fun executeGlobalAction(action: GlobalActionType): AutomationActionResult {
@@ -166,8 +249,8 @@ class ZenithAccessibilityService : AccessibilityService() {
     fun openPowerDialog(): AutomationActionResult {
         return runCatching {
             val ok = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
-            if (ok) AutomationActionResult(true, message = "Opened Android Power Menu.")
-            else AutomationActionResult(false, message = "Android rejected opening Power Menu.")
+            if (ok) AutomationActionResult(true, message = "Opened Power Menu.")
+            else AutomationActionResult(false, message = "Could not open Power Menu.")
         }.getOrElse {
             AutomationActionResult(false, message = "Power menu failed: ${it.localizedMessage}")
         }
@@ -184,16 +267,15 @@ class ZenithAccessibilityService : AccessibilityService() {
         }.getOrDefault(emptyList())
     }
 
-    fun seeScreenNumbered(maxItems: Int = 125): Pair<AutomationActionResult, JSONObject> {
+    fun seeScreenNumbered(maxItems: Int = 120): Pair<AutomationActionResult, JSONObject> {
         return runCatching {
             val root = rootInActiveWindow
-                ?: return AutomationActionResult(false, message = "No active window available to read.") to JSONObject()
+                ?: return AutomationActionResult(false, message = "No active window available.") to JSONObject()
 
             val pkg = root.packageName?.toString().orEmpty()
             if (isSensitivePackage(pkg)) {
                 indexedBounds.clear()
-                val blocked = JSONObject().put("appPackage", pkg).put("privacyBlocked", true)
-                return AutomationActionResult(false, message = "Privacy Guard blocked sensitive app ($pkg).") to blocked
+                return AutomationActionResult(false, message = "Privacy Guard blocked sensitive app ($pkg).") to JSONObject().put("appPackage", pkg)
             }
 
             indexedBounds.clear()
@@ -217,7 +299,7 @@ class ZenithAccessibilityService : AccessibilityService() {
             val allNodes = mutableListOf<UiNode>()
             val seenKeys = HashSet<String>()
             val rect = Rect()
-            val walkCap = 480
+            val walkCap = 460
 
             fun cleanResourceHint(resId: String?): String {
                 if (resId.isNullOrBlank()) return ""
@@ -240,10 +322,8 @@ class ZenithAccessibilityService : AccessibilityService() {
                 val onFarLeft = r.centerX() < (screenW * 0.22f)
                 val onFarRight = r.centerX() > (screenW * 0.78f)
                 val isBottomRight = r.centerX() > (screenW * 0.72f) && r.centerY() > (screenH * 0.65f)
-
                 val isThreeDot = THREE_DOT_KEYWORDS.any { combined.contains(it) } ||
                     (combined.contains("menu") && (isImg || node.isClickable) && onFarRight)
-
                 val isFabLike = (combined.contains("fab") || combined.contains("new chat") || combined.contains("new contact") ||
                     combined.contains("compose") || combined.contains("add")) &&
                     (isBottomRight || cls.contains("floatingactionbutton") || cls.contains("imagebutton"))
@@ -253,9 +333,7 @@ class ZenithAccessibilityService : AccessibilityService() {
                     node.isEditable -> "INPUT BOX" to 100
                     isFabLike -> "FAB / ACTION BUTTON" to 100
                     isThreeDot -> "3-DOT MENU" to 99
-                    combined.contains("delete for everyone") || combined.contains("delete for me") ||
-                        combined.contains("delete") || combined.contains("trash") ||
-                        combined.contains("save") || combined.contains("confirm") || combined.contains("cancel") -> "ACTION BUTTON" to 98
+                    ACTION_CONTROL_KEYWORDS.any { combined.contains(it) } -> "ACTION BUTTON" to 98
                     combined.contains("contact photo") || combined.contains("profile pic") || combined.contains("avatar") ||
                         combined.contains("profile photo") || (zone == "MAIN" && isImg && isSquareSmall && onFarLeft) -> "AVATAR/PROFILE-PIC" to 30
                     zone == "TOP" || zone == "BOTTOM" -> (if (isImg) "ICON" else if (cls.contains("button")) "BUTTON" else "BAR ITEM") to 92
@@ -306,9 +384,7 @@ class ZenithAccessibilityService : AccessibilityService() {
                                 else -> if (cy > screenH * 0.68f && hPos == "right") "bottom-right" else hPos
                             }
                             val (role, priority) = classifyRoleAndPriority(node, baseLabel, resHint, rect, zone)
-                            val label = if (role == "3-DOT MENU" && !baseLabel.lowercase().contains("3-dot")) {
-                                "$baseLabel (3-dot)"
-                            } else baseLabel
+                            val label = if (role == "3-DOT MENU" && !baseLabel.lowercase().contains("3-dot")) "$baseLabel (3-dot)" else baseLabel
 
                             val useful = text.isNotEmpty() || desc.isNotEmpty() || node.isEditable || node.isClickable ||
                                 role == "3-DOT MENU" || role == "AVATAR/PROFILE-PIC" || role == "FAB / ACTION BUTTON"
@@ -319,17 +395,9 @@ class ZenithAccessibilityService : AccessibilityService() {
                                     if (isLong && zone == "MAIN") flagList.add("hold")
                                     if (node.isSelected) flagList.add("SELECTED")
                                     allNodes.add(
-                                        UiNode(
-                                            zone = zone,
-                                            pos = posTag,
-                                            role = role,
-                                            label = label.take(105),
-                                            flags = if (flagList.isEmpty()) "" else " | " + flagList.joinToString(","),
-                                            rect = Rect(rect),
-                                            cy = cy,
-                                            cx = cx,
-                                            priority = priority
-                                        )
+                                        UiNode(zone, posTag, role, label.take(100),
+                                            if (flagList.isEmpty()) "" else " | " + flagList.joinToString(","),
+                                            Rect(rect), cy, cx, priority)
                                     )
                                 }
                             }
@@ -344,11 +412,8 @@ class ZenithAccessibilityService : AccessibilityService() {
 
             walk(root, false)
 
-            val selectedNodes = if (allNodes.size <= maxItems) {
-                allNodes
-            } else {
-                allNodes.sortedWith(compareByDescending<UiNode> { it.priority }.thenBy { it.cy }).take(maxItems)
-            }
+            val selectedNodes = if (allNodes.size <= maxItems) allNodes
+            else allNodes.sortedWith(compareByDescending<UiNode> { it.priority }.thenBy { it.cy }).take(maxItems)
 
             val rowTolerancePx = (28f * density).toInt().coerceAtLeast(36)
             val sb = StringBuilder()
@@ -361,11 +426,8 @@ class ZenithAccessibilityService : AccessibilityService() {
                 val rows = mutableListOf<MutableList<UiNode>>()
                 for (item in sorted) {
                     val lastRow = rows.lastOrNull()
-                    if (lastRow != null && kotlin.math.abs(item.cy - lastRow.first().cy) <= rowTolerancePx) {
-                        lastRow.add(item)
-                    } else {
-                        rows.add(mutableListOf(item))
-                    }
+                    if (lastRow != null && kotlin.math.abs(item.cy - lastRow.first().cy) <= rowTolerancePx) lastRow.add(item)
+                    else rows.add(mutableListOf(item))
                 }
                 rows.forEachIndexed { rIdx, row ->
                     row.sortBy { it.cx }
@@ -374,8 +436,7 @@ class ZenithAccessibilityService : AccessibilityService() {
                         val id = nextId++
                         indexedBounds[id] = item.rect
                         if (cIdx > 0) sb.append("  |  ")
-                        sb.append("[").append(id).append("] ")
-                            .append(item.label)
+                        sb.append("[").append(id).append("] ").append(item.label)
                             .append(" <").append(item.role).append(" | ").append(item.pos).append(item.flags).append(">")
                     }
                     sb.append("\n")
@@ -399,13 +460,270 @@ class ZenithAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Dynamic, live-UI-tree WhatsApp everyday workflows (ZERO hardcoded coordinates!).
+     * Supports: delete_last_message, clear_chat, block_contact, view_profile_photo, open_new_contact.
+     */
+    suspend fun performWhatsAppWorkflow(
+        action: String,
+        target: String = "",
+        choice: String = ""
+    ): AutomationActionResult {
+        autoScrollJob?.cancel()
+        val act = action.trim().lowercase()
+        val ch = choice.trim().lowercase()
+
+        return when (act) {
+            "delete_last_message" -> {
+                val root = rootInActiveWindow ?: return AutomationActionResult(false, message = "No active window.")
+                val dm = resources.displayMetrics
+                val screenW = dm.widthPixels
+                val screenH = dm.heightPixels
+                val msgRect = findLowestMessageBubbleRect(root, screenW, screenH, preferOutgoing = (ch.contains("every") || ch.contains("sab")))
+                    ?: return AutomationActionResult(false, message = "Is screen par koi message bubble nahi mila. Pehle chat kholein.")
+
+                // 1. Long-press message on Main thread
+                val path = Path().apply { moveTo(msgRect.exactCenterX(), msgRect.exactCenterY()) }
+                val hold = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 850L))
+                    .build()
+                val (okHold, holdErr) = dispatchGestureAwait(hold, 2400L)
+                if (!okHold) return AutomationActionResult(false, message = "Long-press fail hua: $holdErr")
+                delay(380L)
+
+                // 2. Tap Delete / Trash icon in TOP BAR
+                val delTap = findAndTapTopIcon(listOf("delete", "trash", "remove", "حذف"))
+                if (!delTap) return AutomationActionResult(false, message = "Message select ho gaya lekin upar Delete icon nahi mila.")
+                delay(350L)
+
+                // 3. Handle Delete dialog ("Delete for everyone" / "Delete for me")
+                if (ch.contains("every") || ch.contains("sab") || ch.contains("both")) {
+                    val tapped = findAndTapExactDialogOption(listOf("delete for everyone", "sab ke liye"))
+                    return if (tapped) AutomationActionResult(true, message = "Message sab ki taraf se delete ho gaya sir.")
+                    else AutomationActionResult(false, message = "Delete for everyone option available nahi hai (shayad purana ya incoming message hai).")
+                } else if (ch.contains("me") || ch.contains("apni") || ch.contains("meri")) {
+                    val tapped = findAndTapExactDialogOption(listOf("delete for me", "mere liye"))
+                    return if (tapped) AutomationActionResult(true, message = "Message aapki taraf se delete ho gaya sir.")
+                    else AutomationActionResult(false, message = "Delete for me button nahi mila.")
+                } else {
+                    return AutomationActionResult(true, message = "Delete options khul gaye hain — apni taraf se delete karoon ya sab ki taraf se?")
+                }
+            }
+
+            "clear_chat" -> {
+                if (!findAndTapTopIcon(listOf("more options", "overflow", "3-dot", "menu"))) {
+                    return AutomationActionResult(false, message = "Chat ke upar 3-dot menu nahi mila. Pehle chat kholein.")
+                }
+                delay(320L)
+                findAndTapExactDialogOption(listOf("more", "مزید"))
+                delay(320L)
+                if (!findAndTapExactDialogOption(listOf("clear chat", "چیٹ صاف"))) {
+                    return AutomationActionResult(false, message = "Clear chat option nahi mila.")
+                }
+                delay(320L)
+                if (ch == "confirm" || ch == "yes" || ch == "haan") {
+                    val ok = findAndTapExactDialogOption(listOf("clear chat", "clear"))
+                    AutomationActionResult(ok, message = if (ok) "Chat clear kar di sir." else "Confirm button nahi mila.")
+                } else {
+                    AutomationActionResult(true, message = "Clear chat dialog khul gaya — pakka clear kar doon?")
+                }
+            }
+
+            "block_contact" -> {
+                if (!findAndTapTopIcon(listOf("more options", "overflow", "3-dot", "menu"))) {
+                    return AutomationActionResult(false, message = "Chat ke upar 3-dot menu nahi mila.")
+                }
+                delay(320L)
+                findAndTapExactDialogOption(listOf("more", "مزید"))
+                delay(320L)
+                if (!findAndTapExactDialogOption(listOf("block", "بلاک"))) {
+                    return AutomationActionResult(false, message = "Block option nahi mila.")
+                }
+                delay(320L)
+                if (ch == "confirm" || ch == "yes" || ch == "haan") {
+                    val ok = findAndTapExactDialogOption(listOf("block"))
+                    AutomationActionResult(ok, message = if (ok) "Contact block kar diya sir." else "Block confirm button nahi mila.")
+                } else {
+                    AutomationActionResult(true, message = "Block dialog khul gaya — pakka block kar doon?")
+                }
+            }
+
+            "view_profile_photo" -> {
+                if (target.isNotBlank()) {
+                    // On chat list: tap the contact's avatar directly
+                    val av = findAndTapSmart(target, preferProfile = true)
+                    if (av.success) return AutomationActionResult(true, message = "$target ki profile picture khol di sir.")
+                }
+                // Inside an open chat: tap top header contact name/title -> then tap profile photo
+                val root = rootInActiveWindow ?: return AutomationActionResult(false, message = "No active window.")
+                val dm = resources.displayMetrics
+                val headerRect = findTopHeaderTitleRect(root, dm.widthPixels, dm.heightPixels)
+                    ?: return AutomationActionResult(false, message = "Chat ka header nahi mila.")
+                performTapCoordinates(headerRect.exactCenterX(), headerRect.exactCenterY())
+                delay(420L)
+                val photoRect = findProfilePhotoRect(rootInActiveWindow, dm.widthPixels, dm.heightPixels)
+                if (photoRect != null) {
+                    performTapCoordinates(photoRect.exactCenterX(), photoRect.exactCenterY())
+                    delay(250L)
+                    AutomationActionResult(true, message = "Profile picture khol di sir.")
+                } else {
+                    AutomationActionResult(true, message = "Contact profile khul gayi sir.")
+                }
+            }
+
+            "open_new_contact" -> {
+                val fabTapped = findAndTapFab(listOf("new chat", "fab", "add", "compose"))
+                if (fabTapped) delay(380L)
+                val newContactTapped = findAndTapExactDialogOption(listOf("new contact", "نیا رابطہ", "नया संपर्क"))
+                if (!newContactTapped) {
+                    return AutomationActionResult(false, message = "New contact button nahi mila. WhatsApp home screen par aayein.")
+                }
+                delay(380L)
+                val controls = seeInteractiveControlsOnly(24)
+                AutomationActionResult(true, message = "New contact window khul gayi sir. Naam aur number batayein.\n$controls")
+            }
+
+            else -> AutomationActionResult(false, message = "Unknown WhatsApp action: $action")
+        }
+    }
+
+    private fun findLowestMessageBubbleRect(root: AccessibilityNodeInfo, screenW: Int, screenH: Int, preferOutgoing: Boolean): Rect? {
+        val r = Rect()
+        val candidates = mutableListOf<Pair<Rect, Int>>()
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null) return
+            if (n.isVisibleToUser && !n.isEditable) {
+                val txt = n.text?.toString()?.trim().orEmpty()
+                if (txt.isNotEmpty() && txt.length <= 400) {
+                    n.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.centerY() in (screenH * 0.16f).toInt()..(screenH * 0.84f).toInt() && r.height() > 24 && r.width() > 40) {
+                        val isRight = r.centerX() > (screenW * 0.48f)
+                        val score = r.bottom + (if (preferOutgoing && isRight) 600 else 0)
+                        candidates.add(Rect(r) to score)
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(root)
+        return candidates.maxByOrNull { it.second }?.first
+    }
+
+    private suspend fun findAndTapTopIcon(keywords: List<String>): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val screenH = resources.displayMetrics.heightPixels
+        val r = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isVisibleToUser) {
+                val combined = "${n.text.orEmpty()} ${n.contentDescription.orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
+                if (keywords.any { combined.contains(it) }) {
+                    n.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.centerY() < screenH * 0.18f) {
+                        if (performTapCoordinates(r.exactCenterX(), r.exactCenterY()).success) return true
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return false
+    }
+
+    private suspend fun findAndTapFab(keywords: List<String>): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val dm = resources.displayMetrics
+        val r = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isVisibleToUser) {
+                val combined = "${n.text.orEmpty()} ${n.contentDescription.orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
+                if (keywords.any { combined.contains(it) }) {
+                    n.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.centerX() > dm.widthPixels * 0.65f && r.centerY() > dm.heightPixels * 0.60f) {
+                        if (performTapCoordinates(r.exactCenterX(), r.exactCenterY()).success) return true
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return false
+    }
+
+    private suspend fun findAndTapExactDialogOption(keywords: List<String>): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val r = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isVisibleToUser && !n.isEditable) {
+                val text = n.text?.toString()?.trim()?.lowercase().orEmpty()
+                val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+                if (keywords.any { text == it || desc == it || text.contains(it) }) {
+                    n.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.width() > 20 && r.height() > 16) {
+                        if (performTapCoordinates(r.exactCenterX(), r.exactCenterY()).success) return true
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return false
+    }
+
+    private fun findTopHeaderTitleRect(root: AccessibilityNodeInfo, screenW: Int, screenH: Int): Rect? {
+        val r = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isVisibleToUser && !n.isEditable) {
+                val txt = n.text?.toString()?.trim().orEmpty()
+                if (txt.length in 2..40) {
+                    n.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.centerY() < screenH * 0.14f && r.centerX() in (screenW * 0.15f).toInt()..(screenW * 0.70f).toInt()) {
+                        return Rect(r)
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return null
+    }
+
+    private fun findProfilePhotoRect(root: AccessibilityNodeInfo?, screenW: Int, screenH: Int): Rect? {
+        if (root == null) return null
+        val r = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isVisibleToUser) {
+                val cls = n.className?.toString()?.lowercase().orEmpty()
+                val combined = "${n.contentDescription.orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
+                if (cls.contains("imageview") || combined.contains("photo") || combined.contains("avatar") || combined.contains("profile")) {
+                    n.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.width() > screenW * 0.20f && r.centerY() in (screenH * 0.08f).toInt()..(screenH * 0.45f).toInt()) {
+                        return Rect(r)
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return null
+    }
+
     suspend fun tapElementById(id: Int): AutomationActionResult {
         autoScrollJob?.cancel()
         val rect = indexedBounds[id]
             ?: return AutomationActionResult(false, message = "Element [$id] not found. Call see_screen first.")
         val res = performTapCoordinates(rect.exactCenterX(), rect.exactCenterY())
         if (!res.success) return res
-        val updated = observeAfterAction(settleMs = 250L)
+        val updated = observeControlsAfterAction(settleMs = 220L)
         return AutomationActionResult(true, message = "Tapped [$id].$updated")
     }
 
@@ -422,10 +740,10 @@ class ZenithAccessibilityService : AccessibilityService() {
         if (!ok) {
             return AutomationActionResult(false, requiresPermission = detail.contains("Accessibility"), message = "Long-press failed: $detail")
         }
-        val updated = observeAfterAction(settleMs = 340L)
+        val updated = observeControlsAfterAction(settleMs = 320L)
         return AutomationActionResult(
             true,
-            message = "Selected [$id] via long-press (NOT deleted yet — inspect UPDATED SCREEN and tap Delete/Trash/Copy/Forward/3-dot now).$updated"
+            message = "Selected [$id] via long-press (NOT deleted yet — tap Delete/Copy/Forward/3-dot from controls below).$updated"
         )
     }
 
@@ -441,7 +759,7 @@ class ZenithAccessibilityService : AccessibilityService() {
             .build()
         val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1500L)
         if (!ok) return AutomationActionResult(false, message = "Double-tap failed: $detail")
-        val updated = observeAfterAction(settleMs = 220L)
+        val updated = observeControlsAfterAction(settleMs = 200L)
         return AutomationActionResult(true, message = "Double-tapped [$id].$updated")
     }
 
@@ -454,7 +772,6 @@ class ZenithAccessibilityService : AccessibilityService() {
         val h = dm.heightPixels.toFloat()
         val sx = rect.exactCenterX().coerceIn(20f, w - 20f)
         val sy = rect.exactCenterY().coerceIn(20f, h - 20f)
-
         val (ex, ey) = when (direction.trim().uppercase()) {
             "RIGHT" -> (sx + w * 0.48f).coerceAtMost(w - 12f) to sy
             "LEFT" -> (sx - w * 0.48f).coerceAtLeast(12f) to sy
@@ -462,31 +779,20 @@ class ZenithAccessibilityService : AccessibilityService() {
             "DOWN" -> sx to (sy + h * 0.32f).coerceAtMost(h - 24f)
             else -> (sx + w * 0.48f).coerceAtMost(w - 12f) to sy
         }
-
-        val path = Path().apply {
-            moveTo(sx, sy)
-            lineTo(ex, ey)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 240L))
-            .build()
+        val path = Path().apply { moveTo(sx, sy); lineTo(ex, ey) }
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 240L)).build()
         val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1600L)
-        if (!ok) return AutomationActionResult(false, message = "Element swipe failed: $detail")
-        val updated = observeAfterAction(settleMs = 240L)
-        return AutomationActionResult(true, message = "Swiped element [$id] $direction.$updated")
+        if (!ok) return AutomationActionResult(false, message = "Swipe failed: $detail")
+        val updated = observeControlsAfterAction(settleMs = 220L)
+        return AutomationActionResult(true, message = "Swiped [$id] $direction.$updated")
     }
 
     suspend fun dragBetweenElementIds(fromId: Int, toId: Int): AutomationActionResult {
         autoScrollJob?.cancel()
         val rFrom = indexedBounds[fromId] ?: return AutomationActionResult(false, message = "Source [$fromId] not found.")
         val rTo = indexedBounds[toId] ?: return AutomationActionResult(false, message = "Target [$toId] not found.")
-        val path = Path().apply {
-            moveTo(rFrom.exactCenterX(), rFrom.exactCenterY())
-            lineTo(rTo.exactCenterX(), rTo.exactCenterY())
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 420L))
-            .build()
+        val path = Path().apply { moveTo(rFrom.exactCenterX(), rFrom.exactCenterY()); lineTo(rTo.exactCenterX(), rTo.exactCenterY()) }
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 420L)).build()
         val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 2000L)
         return if (ok) AutomationActionResult(true, message = "Dragged [$fromId] to [$toId].")
         else AutomationActionResult(false, message = "Drag failed: $detail")
@@ -507,31 +813,24 @@ class ZenithAccessibilityService : AccessibilityService() {
                 val tap = performTapCoordinates(targetRect.exactCenterX(), targetRect.exactCenterY())
                 if (!tap.success) return tap
                 delay(200L)
-                val freshRoot = rootInActiveWindow ?: return AutomationActionResult(false, message = "Window lost after tapping [$id].")
+                val freshRoot = rootInActiveWindow ?: return AutomationActionResult(false, message = "Window lost.")
                 targetNode = freshRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditableNode(freshRoot)
             }
-            if (targetNode == null) {
-                return AutomationActionResult(false, message = "No editable input box found at [$id].")
-            }
+            if (targetNode == null) return AutomationActionResult(false, message = "No editable box at [$id].")
 
             targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            if (!targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                return AutomationActionResult(false, message = "Could not set text in [$id].")
             }
-            val ok = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            if (!ok) return AutomationActionResult(false, message = "Could not set text in field [$id].")
 
             delay(140L)
-            if (!submit) {
-                val updated = observeAfterAction(settleMs = 180L)
-                return AutomationActionResult(true, message = "Typed \"$text\" in [$id] (not submitted).$updated")
-            }
+            if (!submit) return AutomationActionResult(true, message = "Typed \"$text\" (not sent).")
             val (sent, msg) = submitActiveFieldVerified(targetNode, text)
-            val updated = observeAfterAction(settleMs = 340L)
-            AutomationActionResult(sent, message = "$msg$updated")
+            AutomationActionResult(sent, message = msg)
         }.getOrElse {
-            AutomationActionResult(false, message = "Typing failed safely: ${it.localizedMessage}")
+            AutomationActionResult(false, message = "Typing failed: ${it.localizedMessage}")
         }
     }
 
@@ -540,42 +839,29 @@ class ZenithAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow ?: return AutomationActionResult(false, message = "No active window.")
             val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: findFirstEditableNode(root)
-                ?: return AutomationActionResult(false, message = "No text input box found to clear.")
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
-            }
-            if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                AutomationActionResult(true, message = "Cleared text input box.")
-            } else {
-                AutomationActionResult(false, message = "Could not clear text input box.")
-            }
-        }.getOrElse {
-            AutomationActionResult(false, message = "Clear text failed: ${it.localizedMessage}")
-        }
+                ?: return AutomationActionResult(false, message = "No input box found.")
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") }
+            if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) AutomationActionResult(true, message = "Cleared input box.")
+            else AutomationActionResult(false, message = "Could not clear input box.")
+        }.getOrElse { AutomationActionResult(false, message = "Clear failed: ${it.localizedMessage}") }
     }
 
     fun inspectActiveScreen(maxElements: Int = 120): Pair<AutomationActionResult, JSONArray> {
         return runCatching {
-            val root = rootInActiveWindow
-                ?: return AutomationActionResult(false, message = "No active window.") to JSONArray()
+            val root = rootInActiveWindow ?: return AutomationActionResult(false, message = "No active window.") to JSONArray()
             val pkg = root.packageName?.toString().orEmpty()
-            if (isSensitivePackage(pkg)) {
-                return AutomationActionResult(false, message = "Privacy Guard blocked sensitive app ($pkg).") to JSONArray()
-            }
+            if (isSensitivePackage(pkg)) return AutomationActionResult(false, message = "Privacy Guard blocked ($pkg).") to JSONArray()
             val arr = JSONArray()
             val rect = Rect()
             collectInteractiveNodes(root, arr, rect, maxElements)
             AutomationActionResult(true, message = "Inspected ($pkg): ${arr.length()} elements.") to arr
-        }.getOrElse {
-            AutomationActionResult(false, message = "Inspect failed: ${it.localizedMessage}") to JSONArray()
-        }
+        }.getOrElse { AutomationActionResult(false, message = "Inspect failed.") to JSONArray() }
     }
 
     private suspend fun performRawSwipe(direction: String): AutomationActionResult {
         val dm = resources.displayMetrics
         val w = dm.widthPixels.toFloat()
         val h = dm.heightPixels.toFloat()
-
         val (startX, startY, endX, endY) = when (direction.trim().uppercase()) {
             "DOWN", "SCROLL_DOWN" -> arrayOf(w * 0.5f, h * 0.76f, w * 0.5f, h * 0.24f)
             "UP", "SCROLL_UP" -> arrayOf(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.78f)
@@ -583,36 +869,24 @@ class ZenithAccessibilityService : AccessibilityService() {
             "RIGHT" -> arrayOf(w * 0.15f, h * 0.5f, w * 0.85f, h * 0.5f)
             else -> arrayOf(w * 0.5f, h * 0.76f, w * 0.5f, h * 0.24f)
         }
-
-        val path = Path().apply {
-            moveTo(startX, startY)
-            lineTo(endX, endY)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 220L))
-            .build()
-        val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1600L)
+        val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 210L)).build()
+        val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1500L)
         return if (ok) AutomationActionResult(true, message = "Swiped $direction.")
         else AutomationActionResult(false, requiresPermission = detail.contains("Accessibility"), message = "Swipe failed: $detail")
     }
 
     suspend fun performSwipe(direction: String): AutomationActionResult {
         autoScrollJob?.cancel()
-        val res = performRawSwipe(direction)
-        if (!res.success) return res
-        val updated = observeAfterAction(settleMs = 220L)
-        return AutomationActionResult(true, message = "Swiped $direction.$updated")
+        return performRawSwipe(direction)
     }
 
     suspend fun performTapCoordinates(x: Float, y: Float): AutomationActionResult {
         val dm = resources.displayMetrics
         val safeX = x.coerceIn(1f, (dm.widthPixels - 1).toFloat())
         val safeY = y.coerceIn(1f, (dm.heightPixels - 1).toFloat())
-
         val path = Path().apply { moveTo(safeX, safeY) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
-            .build()
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 45L)).build()
         val (ok, detail) = dispatchGestureAwait(gesture, timeoutMs = 1400L)
         return if (ok) AutomationActionResult(true, message = "Tapped at (${safeX.toInt()}, ${safeY.toInt()}).")
         else AutomationActionResult(false, requiresPermission = detail.contains("Accessibility"), message = "Tap failed: $detail")
@@ -638,13 +912,7 @@ class ZenithAccessibilityService : AccessibilityService() {
             val wantsThreeDot = qLow.contains("3 dot") || qLow.contains("3-dot") || qLow.contains("three dot") ||
                 qLow.contains("more option") || qLow.contains("action menu") || qLow.contains("overflow") || qLow == "dots"
 
-            data class Candidate(
-                val label: String,
-                val rect: Rect,
-                val score: Double,
-                val isMainRow: Boolean
-            )
-
+            data class Candidate(val label: String, val rect: Rect, val score: Double, val isMainRow: Boolean)
             val candidates = mutableListOf<Candidate>()
             val rect = Rect()
 
@@ -672,13 +940,12 @@ class ZenithAccessibilityService : AccessibilityService() {
                             if (wantsSearch && isVoiceMic) return
 
                             var score = if (wantsThreeDot && THREE_DOT_KEYWORDS.any { lowerAll.contains(it) }) {
-                                // Prefer visible video/item 3-dot inside MAIN zone over top-bar if user asked for a video's 3-dot
                                 if (rect.centerY() > screenH * 0.14f) 0.96 else 0.88
                             } else {
                                 phoneticMatchScore(rawQuery, normQuery, label)
                             }
 
-                            if (score >= 0.54) {
+                            if (score >= 0.48) {
                                 if (isAvatar && !preferProfile) score -= 0.65
                                 else if (isAvatar && preferProfile) score += 0.25
                                 else if (!wantsSearch && !wantsThreeDot && (node.isEditable || lowerAll.contains("ask ") || lowerAll.contains("search"))) {
@@ -686,7 +953,7 @@ class ZenithAccessibilityService : AccessibilityService() {
                                 } else if (!isImg && rect.centerX() >= screenW * 0.22f) {
                                     score += 0.12
                                 }
-                                if (score >= 0.54) {
+                                if (score >= 0.48) {
                                     val inMain = rect.centerY() > screenH * 0.16f && rect.centerY() < screenH * 0.85f && !node.isEditable
                                     candidates.add(Candidate(label, Rect(rect), score, inMain))
                                 }
@@ -699,7 +966,7 @@ class ZenithAccessibilityService : AccessibilityService() {
 
             walk(root)
             if (candidates.isEmpty()) {
-                return AutomationActionResult(false, message = "No visible item matching \"$rawQuery\" on screen. Use scroll_until_found(\"$rawQuery\") or see_screen.")
+                return AutomationActionResult(false, message = "Screen par \"$rawQuery\" nahi mila.")
             }
 
             val sorted = candidates.sortedByDescending { it.score }
@@ -710,26 +977,29 @@ class ZenithAccessibilityService : AccessibilityService() {
                 if (distinctTop.size >= 4) break
             }
 
+            val best = distinctTop.first()
+
+            // Medium-confidence phonetic match (0.48..0.67) -> ask 1 short confirmation!
+            if (!wantsSearch && !wantsThreeDot && best.score < 0.68) {
+                return AutomationActionResult(false, message = "CONFIRM_MATCH: Kya aap \"${best.label}\" bol rahe hain?")
+            }
+
+            // Ambiguous close-tie check
             if (!wantsSearch && !wantsThreeDot && distinctTop.size >= 2) {
-                val c1 = distinctTop[0]
                 val c2 = distinctTop[1]
-                val differentLabels = !c1.label.equals(c2.label, ignoreCase = true)
-                if (c1.isMainRow && c2.isMainRow && differentLabels && c2.score >= 0.72 && (c1.score - c2.score) < 0.09) {
-                    val options = distinctTop.take(3).joinToString(", ") { "\"${it.label}\"" }
-                    return AutomationActionResult(
-                        false,
-                        message = "Ambiguous match for \"$rawQuery\": $options. Ask user which one to open."
-                    )
+                val differentLabels = !best.label.equals(c2.label, ignoreCase = true)
+                if (best.isMainRow && c2.isMainRow && differentLabels && c2.score >= 0.72 && (best.score - c2.score) < 0.09) {
+                    val options = distinctTop.take(2).joinToString(" ya ") { "\"${it.label}\"" }
+                    return AutomationActionResult(false, message = "AMBIGUOUS: $options mein se kaunsa kholoon?")
                 }
             }
 
-            val best = distinctTop.first()
             val tapRes = performTapCoordinates(best.rect.exactCenterX(), best.rect.exactCenterY())
             if (tapRes.success) {
-                val updated = observeAfterAction(settleMs = 280L)
-                AutomationActionResult(true, message = "Opened \"${best.label}\".$updated")
+                val controls = observeControlsAfterAction(settleMs = 240L)
+                AutomationActionResult(true, message = "Opened \"${best.label}\".$controls")
             } else {
-                AutomationActionResult(false, message = "Found \"${best.label}\" but tap failed: ${tapRes.message}")
+                AutomationActionResult(false, message = "Tap fail hua: ${tapRes.message}")
             }
         }.getOrElse {
             AutomationActionResult(false, message = "Tap failed safely: ${it.localizedMessage}")
@@ -751,14 +1021,11 @@ class ZenithAccessibilityService : AccessibilityService() {
         for (attempt in 0..limit) {
             if (tapWhenFound) {
                 val tap = findAndTapSmart(clean, preferProfile = false)
-                if (tap.success || tap.message.startsWith("Ambiguous match")) return tap
+                if (tap.success || tap.message.startsWith("AMBIGUOUS:") || tap.message.startsWith("CONFIRM_MATCH:")) return tap
             } else {
                 val lines = readVisibleScreenText(120)
                 val match = lines.firstOrNull { phoneticMatchScore(clean, normTarget, it) >= 0.65 }
-                if (match != null) {
-                    val updated = observeAfterAction(settleMs = 100L)
-                    return AutomationActionResult(true, message = "Found \"$match\" after $attempt scroll(s).$updated")
-                }
+                if (match != null) return AutomationActionResult(true, message = "Found \"$match\".")
             }
             if (attempt < limit) {
                 val sw = performRawSwipe(direction)
@@ -766,22 +1033,12 @@ class ZenithAccessibilityService : AccessibilityService() {
                 delay(240L)
             }
         }
-        val updated = observeAfterAction(settleMs = 150L)
-        return AutomationActionResult(false, message = "Could not find \"$clean\" after $limit scroll(s) $direction.$updated")
+        return AutomationActionResult(false, message = "$limit scrolls ke baad \"$clean\" nahi mila.")
     }
 
-    suspend fun clickElementByText(query: String): AutomationActionResult {
-        return findAndTapSmart(query, preferProfile = false)
-    }
+    suspend fun clickElementByText(query: String): AutomationActionResult = findAndTapSmart(query, preferProfile = false)
 
-    suspend fun scrollScreen(forward: Boolean = true): AutomationActionResult {
-        val swipeRes = performSwipe(if (forward) "DOWN" else "UP")
-        if (swipeRes.success) return swipeRes
-        val root = rootInActiveWindow ?: return swipeRes
-        val scrollable = findFirstScrollable(root) ?: return swipeRes
-        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        return if (scrollable.performAction(action)) AutomationActionResult(true, message = "Scrolled.") else swipeRes
-    }
+    suspend fun scrollScreen(forward: Boolean = true): AutomationActionResult = performSwipe(if (forward) "DOWN" else "UP")
 
     suspend fun typeTextSmart(text: String, submit: Boolean = false): AutomationActionResult {
         autoScrollJob?.cancel()
@@ -792,27 +1049,21 @@ class ZenithAccessibilityService : AccessibilityService() {
             }
             val targetInput = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: findFirstEditableNode(root)
-                ?: return AutomationActionResult(false, message = "No text input box visible on screen.")
+                ?: return AutomationActionResult(false, message = "Screen par koi text input box nahi mila.")
 
             targetInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             targetInput.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            if (!targetInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                return AutomationActionResult(false, message = "Text set nahi ho saka.")
             }
-            val typed = targetInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            if (!typed) return AutomationActionResult(false, message = "Could not set text in input box.")
-
-            delay(160L)
-            if (!submit) {
-                val updated = observeAfterAction(settleMs = 180L)
-                return AutomationActionResult(true, message = "Typed \"$text\" (not sent).$updated")
-            }
+            delay(150L)
+            if (!submit) return AutomationActionResult(true, message = "Type kar diya (send nahi kiya).")
 
             val (sent, msg) = submitActiveFieldVerified(targetInput, text)
-            val updated = observeAfterAction(settleMs = 340L)
-            AutomationActionResult(sent, message = "$msg$updated")
+            AutomationActionResult(sent, message = msg)
         }.getOrElse {
-            AutomationActionResult(false, message = "Typing failed safely: ${it.localizedMessage}")
+            AutomationActionResult(false, message = "Typing failed: ${it.localizedMessage}")
         }
     }
 
@@ -823,8 +1074,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         val inputRect = Rect()
         runCatching { inputNode.getBoundsInScreen(inputRect) }
 
-        val freshRoot1 = rootInActiveWindow
-        val sendBtn = freshRoot1?.let { findExplicitSendButton(it) }
+        val sendBtn = rootInActiveWindow?.let { findExplicitSendButton(it) }
         if (sendBtn != null) {
             val r = Rect()
             sendBtn.getBoundsInScreen(r)
@@ -836,8 +1086,8 @@ class ZenithAccessibilityService : AccessibilityService() {
                 ok = c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
             }
             if (ok) {
-                delay(220L)
-                return true to "Typed and sent."
+                delay(200L)
+                return true to "Send kar diya."
             }
         }
 
@@ -846,31 +1096,28 @@ class ZenithAccessibilityService : AccessibilityService() {
                 inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             }.getOrDefault(false)
             if (imeOk) {
-                delay(320L)
-                if (didSubmitTakeEffect(inputNode, typedText)) return true to "Typed and submitted."
+                delay(300L)
+                if (didSubmitTakeEffect(inputNode, typedText)) return true to "Submit ho gaya."
             }
         }
 
         val kbActionRect = findKeyboardSubmitKeyRect()
         if (kbActionRect != null) {
-            val tapKb = performTapCoordinates(kbActionRect.exactCenterX(), kbActionRect.exactCenterY())
-            if (tapKb.success) {
-                delay(340L)
-                if (didSubmitTakeEffect(inputNode, typedText)) return true to "Typed and submitted via keyboard."
+            if (performTapCoordinates(kbActionRect.exactCenterX(), kbActionRect.exactCenterY()).success) {
+                delay(320L)
+                if (didSubmitTakeEffect(inputNode, typedText)) return true to "Search submit ho gaya."
             }
         }
 
-        val freshRoot4 = rootInActiveWindow
-        val suggestionRect = freshRoot4?.let { findMatchingSuggestionRect(it, inputRect, typedText) }
+        val suggestionRect = rootInActiveWindow?.let { findMatchingSuggestionRect(it, inputRect, typedText) }
         if (suggestionRect != null) {
-            val tapSug = performTapCoordinates(suggestionRect.exactCenterX(), suggestionRect.exactCenterY())
-            if (tapSug.success) {
-                delay(340L)
-                return true to "Typed and submitted via search suggestion."
+            if (performTapCoordinates(suggestionRect.exactCenterX(), suggestionRect.exactCenterY()).success) {
+                delay(320L)
+                return true to "Search kar diya."
             }
         }
 
-        return false to "Typed \"$typedText\", but could not confirm submit. Check UPDATED SCREEN."
+        return false to "Text likh diya lekin Send/Search button nahi mila."
     }
 
     private fun didSubmitTakeEffect(inputNode: AccessibilityNodeInfo, typedText: String): Boolean {
@@ -1008,18 +1255,7 @@ class ZenithAccessibilityService : AccessibilityService() {
     private fun findFirstEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) return null
         if (node.isEditable && node.isVisibleToUser) return node
-        for (i in 0 until node.childCount) {
-            findFirstEditableNode(node.getChild(i))?.let { return it }
-        }
-        return null
-    }
-
-    private fun findFirstScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        if (node == null) return null
-        if (node.isScrollable) return node
-        for (i in 0 until node.childCount) {
-            findFirstScrollable(node.getChild(i))?.let { return it }
-        }
+        for (i in 0 until node.childCount) findFirstEditableNode(node.getChild(i))?.let { return it }
         return null
     }
 
@@ -1040,6 +1276,9 @@ class ZenithAccessibilityService : AccessibilityService() {
         private val KB_SUBMIT_LABELS = setOf("search", "go", "done", "enter", "send", "next", "تلاش", "खोजें")
         private val THREE_DOT_KEYWORDS = listOf(
             "action menu", "more options", "more actions", "overflow", "three dot", "3 dot", "3-dot", "video options", "menu anchor"
+        )
+        private val ACTION_CONTROL_KEYWORDS = listOf(
+            "delete", "trash", "clear chat", "block", "save", "confirm", "cancel", "send", "search", "new contact", "new chat", "settings", "forward", "reply", "copy", "edit"
         )
         private val SENSITIVE_PACKAGE_KEYWORDS = listOf(
             "1password", "bitwarden", "keepass", "lastpass", "dashlane",

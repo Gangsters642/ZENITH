@@ -3,6 +3,14 @@ package com.zenith.assistant.voice
 object WakeWordMatcher {
     private val phrasePatterns = listOf(
         "hey pablo",
+        "hey bablo",
+        "hey bablu",
+        "ہے بابلو",
+        "ہے پابلو",
+        "हे पाब्लो",
+        "हे बाब्लो",
+        "हे जार्विस",
+        "हे जेनिथ",
         "hey jarvis",
         "hi jarvis",
         "ok jarvis",
@@ -34,7 +42,7 @@ object WakeWordMatcher {
     )
 
     private val singleWordTokens = setOf(
-        "pablo", "jarvis", "jarwis", "جاروس", "pablu", "pablow", "pabloo",
+        "pablo", "bablo", "bablu", "بابلو", "ببلو", "پابلو", "पाब्लो", "बाब्लो", "जेनिथ", "जार्विस", "jarvis", "jarwis", "جاروس", "pablu", "pablow", "pabloo",
         "hey", "hay", "heyy", "haye", "hai",
         "buddy", "badi", "baddy", "body",
         "zenith", "zineth", "zenit", "zenet", "senit", "zenat",

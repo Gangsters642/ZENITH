@@ -151,13 +151,23 @@ class ChatRepository(
         val lowerCmd = cleaned.lowercase()
         val isFreshGreeting = lowerCmd in setOf("hi", "hello", "hey", "salam", "assalam o alaikum", "aoa", "kaise ho", "kya haal hai", "new chat", "new topic") ||
             lowerCmd.startsWith("hi ") || lowerCmd.startsWith("hello ") || lowerCmd.startsWith("salam ")
+        val isFreshActionCmd = lowerCmd.contains("whatsapp") || lowerCmd.contains("youtube") ||
+            lowerCmd.contains("delete") || lowerCmd.contains("clear chat") || lowerCmd.contains("block") ||
+            lowerCmd.contains("contact") || lowerCmd.contains("3-dot") || lowerCmd.contains("three dot") ||
+            lowerCmd.contains("kholo") || lowerCmd.contains("open ") || lowerCmd.contains("setting")
         val slicedHistory = if (isVoiceSession) {
-            if (isFreshGreeting) {
-                rawHistory.takeLast(1) // Current greeting only — never drag old pending tasks!
-            } else {
-                val cutoffMs = now - (8 * 60 * 1000L) // Ignore stale voice turns older than 8 minutes
-                val recent = rawHistory.filter { it.createdAt >= cutoffMs }.takeLast(8)
-                if (recent.isEmpty()) rawHistory.takeLast(1) else recent
+            when {
+                isFreshGreeting -> rawHistory.takeLast(1)
+                isFreshActionCmd -> {
+                    val cutoffMs = now - (90 * 1000L) // Tight 90s / max 3-msg window so old weather/topics NEVER bleed in!
+                    val recent = rawHistory.filter { it.createdAt >= cutoffMs }.takeLast(3)
+                    if (recent.isEmpty()) rawHistory.takeLast(1) else recent
+                }
+                else -> {
+                    val cutoffMs = now - (3 * 60 * 1000L)
+                    val recent = rawHistory.filter { it.createdAt >= cutoffMs }.takeLast(4)
+                    if (recent.isEmpty()) rawHistory.takeLast(1) else recent
+                }
             }
         } else {
             rawHistory.takeLast(22)
@@ -227,14 +237,15 @@ class ChatRepository(
                 completedStepsLog.add("${r.toolName}($st)")
             }
 
-            // If an app was just launched, wait 1s for it to render and capture its fresh screen automatically
+            // Only capture compact interactive controls after open_android_app if the user requested another step!
             var launchedAppScreen = ""
-            if (executionResults.any { it.toolName == "open_android_app" && it.status == ToolExecutionStatus.COMPLETED }) {
-                kotlinx.coroutines.delay(1000L)
+            val needsFollowUpAfterLaunch = listOf("aur", "and", "chat", "message", "msg", "search", "click", "tap", "3-dot", "three dot", "delete", "block", "clear", "contact", "setting", "video", "profile", "scroll")
+                .any { lowerCmd.contains(it) }
+            if (needsFollowUpAfterLaunch && executionResults.any { it.toolName == "open_android_app" && it.status == ToolExecutionStatus.COMPLETED }) {
+                kotlinx.coroutines.delay(850L)
                 val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
                 if (svc != null) {
-                    val (_, payload) = svc.seeScreenNumbered(maxItems = 85)
-                    launchedAppScreen = payload.optString("screenGraph", "")
+                    launchedAppScreen = svc.seeInteractiveControlsOnly(maxItems = 34)
                 }
             }
 

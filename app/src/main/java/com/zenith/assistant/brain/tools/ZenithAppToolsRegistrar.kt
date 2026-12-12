@@ -1135,6 +1135,26 @@ object ZenithAppToolsRegistrar {
 
         registry.register(
             RegisteredTool(
+                name = "whatsapp_smart_action",
+                parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["delete_last_message","clear_chat","block_contact","view_profile_photo","open_new_contact"]},"target":{"type":"string","description":"Optional contact name for view_profile_photo"},"choice":{"type":"string","description":"Optional: everyone, me, or confirm"}},"required":["action"]}""",
+                purpose = "Fast native live-UI WhatsApp skill for everyday tasks: delete_last_message (choice=everyone/me), clear_chat (choice=confirm), block_contact (choice=confirm), view_profile_photo (optional target), open_new_contact. Use this first for these WhatsApp actions!",
+                inputSchema = """{"action":"delete_last_message","target":"","choice":"everyone"}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
+                        ?: return@RegisteredTool ToolExecutionResult("whatsapp_smart_action", ToolExecutionStatus.FAILED, "Sir ji, Accessibility on kar dein.")
+                    val res = svc.performWhatsAppWorkflow(
+                        action = args.optString("action"),
+                        target = args.optString("target", ""),
+                        choice = args.optString("choice", "")
+                    )
+                    ToolExecutionResult("whatsapp_smart_action", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message)
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
                 name = "auto_scroll_feed",
                 parametersSchemaJson = """{"type":"object","properties":{"direction":{"type":"string","enum":["DOWN","UP"]},"intervalSeconds":{"type":"integer","minimum":2,"maximum":30},"maxScrolls":{"type":"integer","minimum":1,"maximum":30}},"required":["direction"]}""",
                 purpose = "Continuously scroll the current feed/screen (YouTube, Reels, Chrome, News, any app) automatically every N seconds in the background. Stops immediately when user speaks a new command or stop_auto_scroll is called.",

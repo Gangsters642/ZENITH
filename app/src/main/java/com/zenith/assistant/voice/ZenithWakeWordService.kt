@@ -261,8 +261,8 @@ class ZenithWakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 if (forCommand) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1150L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
                 }
             }
             sr.startListening(intent)
@@ -352,7 +352,7 @@ class ZenithWakeWordService : Service() {
                     onDone = {
                         if (!isStopping && !isPausedForActiveMic) {
                             state = if (cfg.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
-                            scheduleRestart(80L)
+                            scheduleRestart(60L)
                         }
                     }
                 )
@@ -365,18 +365,12 @@ class ZenithWakeWordService : Service() {
             updateNotification("Heard: \"${commandText.take(45)}\"")
 
             val settings = app.container.settingsRepository.settingsFlow.first()
-            // Passive Screen Context: gives eyes on external apps ONLY when user asks about the screen or an app task
+            // 1-Line Active App Context ONLY (NEVER dump chat messages or YouTube videos on Turn 1!)
             val liveScreenContext = runCatching {
-                val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
-                if (svc != null) {
-                    val (_, payload) = svc.seeScreenNumbered(maxItems = 60)
-                    val pkg = payload.optString("appPackage", "")
-                    val graph = payload.optString("screenGraph", "")
-                    if (pkg.isNotBlank() && pkg != applicationContext.packageName && graph.isNotBlank()) {
-                        "\n\n[PASSIVE BACKGROUND SCREEN - Active App: $pkg]\n" +
-                            "IMPORTANT: Ignore this background screen completely if the user is just chatting, greeting, or asking a general/research question. " +
-                            "Use it ONLY if the user asks to interact with the screen or refers to what is currently open.\n$graph"
-                    } else ""
+                val pkg = com.zenith.assistant.automation.ZenithAccessibilityService.instance
+                    ?.rootInActiveWindow?.packageName?.toString().orEmpty()
+                if (pkg.isNotBlank() && pkg != applicationContext.packageName) {
+                    "\nActive foreground app right now: $pkg (DO NOT read or summarize its content unless the user asks)."
                 } else ""
             }.getOrDefault("")
 
@@ -400,7 +394,9 @@ class ZenithWakeWordService : Service() {
                 onSuccess = { it.aiMessage.content },
                 onFailure = { err -> "Yaar abhi AI server se connect nahi ho saka (${err.localizedMessage?.take(55) ?: "network issue"}), zara API ya net check karna." }
             )
-            val replyText = sanitizeSpokenReply(rawReply)
+            val isInfoOrTalk = listOf("news", "khabar", "kya hai", "kaise", "kyun", "batao", "explain", "research", "wikipedia", "parho", "read", "weather", "mausam", "rate", "price", "joke", "haal", "story")
+                .any { commandText.lowercase().contains(it) }
+            val replyText = sanitizeSpokenReply(rawReply, isActionCommand = !isInfoOrTalk)
 
             state = AgentState.SPEAKING
             _liveVisualState.value = "SPEAKING"
@@ -431,7 +427,7 @@ class ZenithWakeWordService : Service() {
                         else -> {
                             if (!isStopping && !isPausedForActiveMic) {
                                 state = if (settings.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
-                                scheduleRestart(80L)
+                                scheduleRestart(60L)
                             }
                         }
                     }
@@ -451,30 +447,36 @@ class ZenithWakeWordService : Service() {
         return trailingConnectors.any { t.endsWith(it) }
     }
 
-    private fun sanitizeSpokenReply(raw: String): String {
+    private fun sanitizeSpokenReply(raw: String, isActionCommand: Boolean = false): String {
         var cleaned = raw
             .replace(Regex("\\*+|`|#+"), "")
-            .replace(Regex("\\[[^\\]]{14,}\\]"), "")
+            .replace(Regex("\\[[^\\]]{12,}\\]"), "")
             .replace(Regex("(?i)(tapped element \\[\\d+\\][^.!\\n]*[.!]?|long-pressed element \\[\\d+\\][^.!\\n]*[.!]?|tool_result[^\\n]*|executed global action[^.!\\n]*[.!]?)"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
         if (cleaned.isBlank()) return "Samajh nahi aaya sir, dobara bolein."
 
-        // Strip unsolicited nagging/filler trailing questions so user can speak right away
+        // Short witty replacement if model gives a long Accessibility lecture
+        if (cleaned.lowercase().contains("accessibility") && cleaned.length > 75) {
+            return "Sir ji, Accessibility on kar dein."
+        }
+
         val sentences = cleaned.split(Regex("(?<=[.!?۔])\\s+")).filter { it.isNotBlank() }.toMutableList()
         val naggingPatterns = listOf(
             "ab kya karna", "kya karna chahte", "kuch aur", "batayein batayein",
             "aage kya karoon", "would you like me to", "how can i help", "anything else",
-            "let me know if you", "kya main koi", "aap bata dein"
+            "let me know if you", "kya main koi", "aap bata dein", "shayad aap is topic"
         )
         while (sentences.size > 1 && naggingPatterns.any { sentences.last().lowercase().contains(it) }) {
             sentences.removeAt(sentences.lastIndex)
         }
 
-        val capped = if (sentences.size > 4) sentences.take(4) else sentences
-        cleaned = capped.joinToString(" ").trim()
-        if (cleaned.length > 360) {
-            cleaned = cleaned.take(357).substringBeforeLast(" ").ifBlank { cleaned.take(357) } + "."
+        // Hard 1-sentence cap for action commands so Pablo NEVER rambles after opening a chat/app!
+        val maxSentences = if (isActionCommand) 1 else 4
+        val maxChars = if (isActionCommand) 95 else 340
+        cleaned = sentences.take(maxSentences).joinToString(" ").trim()
+        if (cleaned.length > maxChars) {
+            cleaned = cleaned.take(maxChars - 3).substringBeforeLast(" ").ifBlank { cleaned.take(maxChars - 3) } + "."
         }
         return cleaned
     }
@@ -552,6 +554,7 @@ class ZenithWakeWordService : Service() {
         )
 
         private val HANDS_FREE_TOOL_ALLOWLIST = setOf(
+            "whatsapp_smart_action",
             "find_and_tap",
             "scroll_until_found",
             "auto_scroll_feed",
