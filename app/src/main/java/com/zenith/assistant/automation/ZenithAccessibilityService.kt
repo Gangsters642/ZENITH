@@ -618,7 +618,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
             if (n.isVisibleToUser) {
-                val combined = "${n.text.orEmpty()} ${n.contentDescription.orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
+                val combined = "${n.text?.toString().orEmpty()} ${n.contentDescription?.toString().orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
                 if (keywords.any { combined.contains(it) }) {
                     n.getBoundsInScreen(r)
                     if (!r.isEmpty && r.centerY() < screenH * 0.18f) {
@@ -640,7 +640,7 @@ class ZenithAccessibilityService : AccessibilityService() {
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
             if (n.isVisibleToUser) {
-                val combined = "${n.text.orEmpty()} ${n.contentDescription.orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
+                val combined = "${n.text?.toString().orEmpty()} ${n.contentDescription?.toString().orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
                 if (keywords.any { combined.contains(it) }) {
                     n.getBoundsInScreen(r)
                     if (!r.isEmpty && r.centerX() > dm.widthPixels * 0.65f && r.centerY() > dm.heightPixels * 0.60f) {
@@ -704,7 +704,7 @@ class ZenithAccessibilityService : AccessibilityService() {
             val n = queue.removeFirst()
             if (n.isVisibleToUser) {
                 val cls = n.className?.toString()?.lowercase().orEmpty()
-                val combined = "${n.contentDescription.orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
+                val combined = "${n.contentDescription?.toString().orEmpty()} ${n.viewIdResourceName.orEmpty()}".lowercase()
                 if (cls.contains("imageview") || combined.contains("photo") || combined.contains("avatar") || combined.contains("profile")) {
                     n.getBoundsInScreen(r)
                     if (!r.isEmpty && r.width() > screenW * 0.20f && r.centerY() in (screenH * 0.08f).toInt()..(screenH * 0.45f).toInt()) {
