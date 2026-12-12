@@ -115,6 +115,7 @@ class ZenithBrainCore(
         } else ""
 
         return """
+            [ZENITH_TOOL_RESULTS]
             [INTERNAL TOOL EXECUTION UPDATE - THIS IS NOT A NEW MESSAGE FROM THE USER]
             ${goalLine}${stepsLine}LATEST TOOL OUTPUT:
             $lines$extraScreen
