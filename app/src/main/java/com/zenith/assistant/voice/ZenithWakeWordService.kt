@@ -261,8 +261,8 @@ class ZenithWakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 if (forCommand) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2400L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1900L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1150L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
                 }
             }
             sr.startListening(intent)
@@ -272,6 +272,7 @@ class ZenithWakeWordService : Service() {
     }
 
     private fun handleWakeWordTriggered() {
+        com.zenith.assistant.automation.ZenithAccessibilityService.instance?.stopAutoScrollFeed()
         activeCommandJob?.cancel()
         activeCommandJob = null
         AgentTaskStateTracker.setPhase(AgentPhase.LISTENING, "Listening...")
@@ -309,7 +310,8 @@ class ZenithWakeWordService : Service() {
             "shukriya zenith", "bye zenith", "offline ho jao", "abhi jao", "bubble hatao"
         )
         if (sleepKeywords.any { lower.contains(it) }) {
-            activeCommandJob?.cancel()
+            com.zenith.assistant.automation.ZenithAccessibilityService.instance?.stopAutoScrollFeed()
+        activeCommandJob?.cancel()
             val app = applicationContext as? ZenithApplication ?: return
             state = AgentState.SPEAKING
             _liveVisualState.value = "SPEAKING"
@@ -350,7 +352,7 @@ class ZenithWakeWordService : Service() {
                     onDone = {
                         if (!isStopping && !isPausedForActiveMic) {
                             state = if (cfg.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
-                            scheduleRestart(180L)
+                            scheduleRestart(80L)
                         }
                     }
                 )
@@ -379,9 +381,9 @@ class ZenithWakeWordService : Service() {
             }.getOrDefault("")
 
             val voiceDirective = "VOICE_COMPANION_MODE\n" +
-                "You are speaking live with your creator via voice. Be warm, natural, sharp, and genuine — like his own intelligent friend. " +
-                "If he asks about any topic, news, or information, use web_search (and read_webpage if helpful) to research and explain clearly. " +
-                "If he asks to perform any action on his phone/apps, execute it dynamically using your tools and tell him honestly if anything fails." +
+                "SPEED & BREVITY RULE: For app/phone actions, answer in 2-6 words ONLY (e.g. 'YouTube khul gaya sir.', 'Done sir.') with ZERO follow-up suggestions or questions so the user can talk immediately! " +
+                "For news/research, use fetch_latest_news / search_wikipedia / web_search and summarize in 3-4 engaging spoken sentences. " +
+                "Never repeat old pending tasks." +
                 liveScreenContext
 
             val outcome = try {
@@ -429,7 +431,7 @@ class ZenithWakeWordService : Service() {
                         else -> {
                             if (!isStopping && !isPausedForActiveMic) {
                                 state = if (settings.continuousVoiceMode) AgentState.COMMAND_LISTEN else AgentState.WAKE_WORD
-                                scheduleRestart(180L)
+                                scheduleRestart(80L)
                             }
                         }
                     }
@@ -456,13 +458,23 @@ class ZenithWakeWordService : Service() {
             .replace(Regex("(?i)(tapped element \\[\\d+\\][^.!\\n]*[.!]?|long-pressed element \\[\\d+\\][^.!\\n]*[.!]?|tool_result[^\\n]*|executed global action[^.!\\n]*[.!]?)"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (cleaned.isBlank()) return "Sorry yaar, mujhe sahi response nahi mila — ek baar phir batana?"
-        val sentences = cleaned.split(Regex("(?<=[.!?۔])\\s+")).filter { it.isNotBlank() }
-        if (sentences.size > 4) {
-            cleaned = sentences.take(4).joinToString(" ")
+        if (cleaned.isBlank()) return "Samajh nahi aaya sir, dobara bolein."
+
+        // Strip unsolicited nagging/filler trailing questions so user can speak right away
+        val sentences = cleaned.split(Regex("(?<=[.!?۔])\\s+")).filter { it.isNotBlank() }.toMutableList()
+        val naggingPatterns = listOf(
+            "ab kya karna", "kya karna chahte", "kuch aur", "batayein batayein",
+            "aage kya karoon", "would you like me to", "how can i help", "anything else",
+            "let me know if you", "kya main koi", "aap bata dein"
+        )
+        while (sentences.size > 1 && naggingPatterns.any { sentences.last().lowercase().contains(it) }) {
+            sentences.removeAt(sentences.lastIndex)
         }
-        if (cleaned.length > 420) {
-            cleaned = cleaned.take(417).substringBeforeLast(" ").ifBlank { cleaned.take(417) } + "."
+
+        val capped = if (sentences.size > 4) sentences.take(4) else sentences
+        cleaned = capped.joinToString(" ").trim()
+        if (cleaned.length > 360) {
+            cleaned = cleaned.take(357).substringBeforeLast(" ").ifBlank { cleaned.take(357) } + "."
         }
         return cleaned
     }
@@ -541,19 +553,15 @@ class ZenithWakeWordService : Service() {
 
         private val HANDS_FREE_TOOL_ALLOWLIST = setOf(
             "find_and_tap",
-            "search_contacts_native",
-            "open_insert_contact_screen",
-            "open_android_settings",
-            "share_text",
-            "open_url",
-            "write_clipboard",
-            "read_clipboard",
             "scroll_until_found",
+            "auto_scroll_feed",
+            "stop_auto_scroll",
             "see_screen",
             "tap_id",
             "long_press_id",
             "double_tap_id",
             "swipe_element",
+            "drag_from_to",
             "swipe_screen",
             "type_in_id",
             "type_into_focused_field",
@@ -561,23 +569,33 @@ class ZenithWakeWordService : Service() {
             "wait_seconds",
             "perform_global_action",
             "open_android_app",
+            "list_installed_apps",
             "list_active_notifications",
+            "reply_to_notification",
             "search_contacts",
+            "search_contacts_native",
             "create_contact",
+            "update_contact",
+            "delete_contact",
+            "open_insert_contact_screen",
             "dial_phone_number",
             "draft_whatsapp_message",
-            "set_volume",
-            "delete_contact",
-            "update_contact",
-            "reply_to_notification",
-            "open_power_menu",
-            "get_media_summary",
-            "get_network_status",
             "get_storage_report",
+            "get_network_status",
+            "get_media_summary",
+            "open_power_menu",
+            "set_volume",
             "set_flashlight",
             "set_brightness",
             "set_alarm",
             "set_timer",
+            "read_clipboard",
+            "write_clipboard",
+            "open_url",
+            "share_text",
+            "open_android_settings",
+            "fetch_latest_news",
+            "search_wikipedia",
             "web_search",
             "read_webpage",
             "control_zenith_system",

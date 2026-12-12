@@ -19,6 +19,7 @@ import android.provider.Settings
 import com.zenith.assistant.overlay.ZenithFloatingBubbleService
 import com.zenith.assistant.voice.ZenithWakeWordService
 import com.zenith.assistant.web.ZenithLiveAgentBus
+import com.zenith.assistant.web.ZenithNewsAndKnowledgeEngine
 import com.zenith.assistant.agent.ActionRisk
 import com.zenith.assistant.agent.AgentConfirmationGate
 import com.zenith.assistant.agent.AgentTaskStateTracker
@@ -1129,6 +1130,72 @@ object ZenithAppToolsRegistrar {
                 inputSchema = """{"text":"string","submit":false}""",
                 permissionRequirement = "Android Accessibility Service",
                 handler = { args, _ -> mapResult("type_into_focused_field", automation.typeIntoFocused(args.optString("text"), args.optBoolean("submit", false))) }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "auto_scroll_feed",
+                parametersSchemaJson = """{"type":"object","properties":{"direction":{"type":"string","enum":["DOWN","UP"]},"intervalSeconds":{"type":"integer","minimum":2,"maximum":30},"maxScrolls":{"type":"integer","minimum":1,"maximum":30}},"required":["direction"]}""",
+                purpose = "Continuously scroll the current feed/screen (YouTube, Reels, Chrome, News, any app) automatically every N seconds in the background. Stops immediately when user speaks a new command or stop_auto_scroll is called.",
+                inputSchema = """{"direction":"DOWN","intervalSeconds":5,"maxScrolls":12}""",
+                permissionRequirement = "Android Accessibility Service",
+                handler = { args, _ ->
+                    val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
+                        ?: return@RegisteredTool ToolExecutionResult("auto_scroll_feed", ToolExecutionStatus.FAILED, "ZENITH Accessibility Service is not enabled.")
+                    val res = svc.startAutoScrollFeed(
+                        direction = args.optString("direction", "DOWN"),
+                        intervalSeconds = args.optInt("intervalSeconds", 5),
+                        maxScrolls = args.optInt("maxScrolls", 12)
+                    )
+                    ToolExecutionResult("auto_scroll_feed", if (res.success) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, res.message)
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "stop_auto_scroll",
+                parametersSchemaJson = """{"type":"object","properties":{}}""",
+                purpose = "Immediately stop an active auto_scroll_feed loop.",
+                inputSchema = "{}",
+                handler = { _, _ ->
+                    val res = com.zenith.assistant.automation.ZenithAccessibilityService.instance?.stopAutoScrollFeed()
+                        ?: com.zenith.assistant.automation.AutomationActionResult(true, message = "No auto-scroll active.")
+                    ToolExecutionResult("stop_auto_scroll", ToolExecutionStatus.COMPLETED, res.message)
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "fetch_latest_news",
+                parametersSchemaJson = """{"type":"object","properties":{"topic":{"type":"string","description":"Optional topic e.g. Pakistan, AI, cricket, gold rate"},"category":{"type":"string","enum":["general","tech","sports"]}}}""",
+                purpose = "Grab live breaking news from Google News, BBC, Al Jazeera, and TechCrunch RSS feeds. Summarize the top stories naturally in your own engaging anchor style.",
+                inputSchema = """{"topic":"Pakistan","category":"general"}""",
+                handler = { args, _ ->
+                    ZenithLiveAgentBus.startProgress("Live News", "Grabbing fresh headlines...")
+                    val (msg, data) = ZenithNewsAndKnowledgeEngine.fetchFreshNews(
+                        topic = args.optString("topic", ""),
+                        category = args.optString("category", "general")
+                    )
+                    ZenithLiveAgentBus.finishProgress()
+                    ToolExecutionResult("fetch_latest_news", if (data.optInt("count", 0) > 0) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, msg, data.toString())
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "search_wikipedia",
+                parametersSchemaJson = """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""",
+                purpose = "Fetch clean, verified encyclopedia knowledge directly from Wikipedia for people, science, history, tech, and concepts.",
+                inputSchema = """{"query":"Artificial Intelligence"}""",
+                handler = { args, _ ->
+                    val (msg, data) = ZenithNewsAndKnowledgeEngine.searchWikipedia(args.optString("query"))
+                    val ok = data.optString("extract").isNotBlank()
+                    ToolExecutionResult("search_wikipedia", if (ok) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED, msg, data.toString())
+                }
             )
         )
 

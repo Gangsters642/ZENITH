@@ -147,7 +147,21 @@ class ChatRepository(
         val effectiveSettings = if (injectMemoryIntoPrompt) settings else settings.copy(memoryEnabled = false)
         val preparedBrain = brainCore.prepareContext(cleaned, effectiveSettings, extraSystemDirective = combinedSystemDirective)
         val rawHistory = conversationDao.getMessages(convId).map { it.toDomain() }
-        val slicedHistory = if (!systemDirectiveOverride.isNullOrBlank()) rawHistory.takeLast(12) else rawHistory.takeLast(22)
+        val isVoiceSession = !systemDirectiveOverride.isNullOrBlank()
+        val lowerCmd = cleaned.lowercase()
+        val isFreshGreeting = lowerCmd in setOf("hi", "hello", "hey", "salam", "assalam o alaikum", "aoa", "kaise ho", "kya haal hai", "new chat", "new topic") ||
+            lowerCmd.startsWith("hi ") || lowerCmd.startsWith("hello ") || lowerCmd.startsWith("salam ")
+        val slicedHistory = if (isVoiceSession) {
+            if (isFreshGreeting) {
+                rawHistory.takeLast(1) // Current greeting only — never drag old pending tasks!
+            } else {
+                val cutoffMs = now - (8 * 60 * 1000L) // Ignore stale voice turns older than 8 minutes
+                val recent = rawHistory.filter { it.createdAt >= cutoffMs }.takeLast(8)
+                if (recent.isEmpty()) rawHistory.takeLast(1) else recent
+            }
+        } else {
+            rawHistory.takeLast(22)
+        }
         val workingConversation = slicedHistory.map { msg ->
             if (msg.sender == MessageSender.USER && (msg.content.startsWith("[ZENITH") || msg.content.startsWith("[LIVE WEB"))) {
                 val stripped = msg.content.substringAfter("] ", msg.content).trim()

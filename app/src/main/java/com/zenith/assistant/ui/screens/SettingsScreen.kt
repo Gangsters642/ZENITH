@@ -1309,6 +1309,18 @@ private fun VipAutomationAndWakeHub(
                     letterSpacing = 1.sp
                 )
 
+                val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                val batteryUnrestricted = pm.isIgnoringBatteryOptimizations(context.packageName)
+                VipPermissionRow(
+                    title = "Keep Accessibility Alive",
+                    subtitle = "Set Battery to Unrestricted so Android 15 never stops Accessibility",
+                    granted = batteryUnrestricted,
+                    onOpen = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                )
                 VipPermissionRow(
                     title = "Accessibility Engine",
                     subtitle = "Required for WhatsApp & all-app touch automation",
