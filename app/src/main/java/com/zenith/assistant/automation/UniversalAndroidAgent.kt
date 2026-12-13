@@ -35,6 +35,7 @@ object UniversalAndroidAgent {
     )
 
     private val indexedElements = ConcurrentHashMap<Int, IndexedElement>()
+    @Volatile private var lastExternalScreenMap: String = ""
 
     private val EXPLICIT_SEND_LABELS = setOf("send", "submit", "post", "publish", "بھیجیں", "भेजें")
     private val KB_SUBMIT_LABELS = setOf("search", "go", "done", "enter", "send", "next", "تلاش", "खोजें")
@@ -184,7 +185,7 @@ object UniversalAndroidAgent {
                 }
             }
 
-            "find_scroll" -> findScrollUniversal(svc, target, direction, maxSwipes.coerceIn(1, 10))
+            "find_scroll" -> findScrollUniversal(svc, target, direction, maxSwipes.coerceIn(1, 18))
 
             "swipe_item" -> swipeElementUniversal(svc, id, direction)
 
@@ -266,25 +267,66 @@ object UniversalAndroidAgent {
             true
         }.getOrDefault(false)
         if (ok) delay(280L)
+        val memNote = if (ok && lastExternalScreenMap.isNotBlank()) {
+            "\n[RETAINED SCREEN MEMORY BEFORE RETURN — USE THIS TO REPORT TO MASTER]\n$lastExternalScreenMap"
+        } else ""
         return AutomationActionResult(
             ok,
-            message = if (ok) "Returned to ZENITH chat." else "Could not return to ZENITH chat."
+            message = if (ok) "Returned to ZENITH chat.$memNote" else "Could not return to ZENITH chat."
         )
     }
 
+    private fun isSystemShadeOpen(svc: ZenithAccessibilityService): Boolean {
+        val screenH = svc.resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        return runCatching {
+            val r = Rect()
+            svc.windows.any { win ->
+                if (win.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+                win.getBoundsInScreen(r)
+                val pkg = win.root?.packageName?.toString().orEmpty()
+                r.height() > (screenH * 0.35f) && pkg.contains("systemui", ignoreCase = true)
+            }
+        }.getOrDefault(false)
+    }
+
     private suspend fun closeNotificationShade(svc: ZenithAccessibilityService): AutomationActionResult {
-        val before = quickUiFingerprint(svc)
-        var ok = false
+        // Layer 1: Android 12+ official shade dismiss
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ok = runCatching {
-                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-            }.getOrDefault(false)
+            runCatching { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) }
+            delay(220L)
         }
-        if (!ok) {
-            ok = svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+
+        // Layer 2: If expanded 2-level Quick Settings is still open, press Back
+        if (isSystemShadeOpen(svc)) {
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            delay(220L)
         }
-        waitForUiTransition(svc, before, minWaitMs = 130L, maxWaitMs = 300L)
-        return AutomationActionResult(ok, message = if (ok) "Closed top bar." else "Could not close top bar.")
+
+        // Layer 3: If STILL open on custom OEM ROMs (OPPO/Samsung/MIUI), swipe up from bottom edge cleanly
+        if (isSystemShadeOpen(svc)) {
+            val dm = svc.resources.displayMetrics
+            val w = dm.widthPixels.toFloat()
+            val h = dm.heightPixels.toFloat()
+            val path = Path().apply {
+                moveTo(w * 0.5f, h * 0.94f)
+                lineTo(w * 0.5f, h * 0.12f)
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 170L))
+                .build()
+            svc.dispatchGestureAwait(gesture, 1300L)
+            delay(220L)
+        }
+
+        val stillOpen = isSystemShadeOpen(svc)
+        val memNote = if (lastExternalScreenMap.isNotBlank()) {
+            "\n[RETAINED TOP-BAR MEMORY BEFORE CLOSE — USE THIS TO REPORT]\n$lastExternalScreenMap"
+        } else ""
+        return AutomationActionResult(
+            !stillOpen,
+            message = if (!stillOpen) "Closed top bar cleanly.$memNote"
+            else "Top bar close attempted (may still be partially open).$memNote"
+        )
     }
 
     /**
@@ -630,8 +672,28 @@ object UniversalAndroidAgent {
             emitZone("TOP", picked.filter { it.zone == "TOP" })
             emitZone("MAIN", picked.filter { it.zone == "MAIN" })
             emitZone("BOT", picked.filter { it.zone == "BOT" })
-            sb.toString().trimEnd()
+            val finalMap = sb.toString().trimEnd()
+            if (pkg.isNotBlank() && pkg != svc.packageName && finalMap.isNotBlank()) {
+                lastExternalScreenMap = finalMap
+            }
+            finalMap
         }.getOrDefault("")
+    }
+
+    private suspend fun performDirectCoordinateTap(
+        svc: ZenithAccessibilityService,
+        rect: Rect,
+        longClick: Boolean = false
+    ): Boolean {
+        val dm = svc.resources.displayMetrics
+        val safeX = rect.exactCenterX().coerceIn(2f, (dm.widthPixels - 2).toFloat())
+        val safeY = rect.exactCenterY().coerceIn(2f, (dm.heightPixels - 2).toFloat())
+        val duration = if (longClick) 650L else 40L
+        val path = Path().apply { moveTo(safeX, safeY) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+            .build()
+        return svc.dispatchGestureAwait(gesture, timeoutMs = duration + 1300L).first
     }
 
     private suspend fun tapById(svc: ZenithAccessibilityService, id: Int): AutomationActionResult {
@@ -640,8 +702,13 @@ object UniversalAndroidAgent {
         val before = quickUiFingerprint(svc)
         val ok = performHybridClick(svc, target.rect, target.label, longClick = false)
         if (!ok) return AutomationActionResult(false, message = "Could not tap [$id] (${target.label}).")
-        val changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 260L)
-        val note = if (changed) "" else " [NOTE: Screen did not change — do NOT tap same element again]"
+        var changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 260L)
+        if (!changed) {
+            // Auto-retry with physical coordinate tap for toolbar icons (e.g. Search apps) that swallow ACTION_CLICK
+            performDirectCoordinateTap(svc, target.rect, longClick = false)
+            changed = waitForUiTransition(svc, before, minWaitMs = 110L, maxWaitMs = 280L)
+        }
+        val note = if (changed) "" else " [NOTE: Screen did not change — try another control or search]"
         return AutomationActionResult(true, message = "Tapped [$id] \"${target.label}\".$note\n${buildUniversalScreenMap(svc)}")
     }
 
@@ -678,26 +745,45 @@ object UniversalAndroidAgent {
 
         val qLow = query.lowercase()
         val normQuery = ZenithAccessibilityService.normalizePhonetic(query)
+        val qTokens = normQuery.split(Regex("\s+")).filter { it.isNotBlank() }.toSet()
         val wantsProfile = qLow.contains("profile") || qLow.contains("photo") || qLow.contains("dp") || qLow.contains("avatar")
         val wantsSearch = qLow.contains("search")
         val wantsThreeDot = THREE_DOT_KEYWORDS.any { qLow.contains(it) } || qLow == "dots"
 
         val scored = indexedElements.values.mapNotNull { el ->
             val lLow = el.label.lowercase()
+            val normLabel = ZenithAccessibilityService.normalizePhonetic(el.label)
+            val lTokens = normLabel.split(Regex("\s+")).filter { it.isNotBlank() }.toSet()
+
             if (wantsSearch && (lLow.contains("voice search") || lLow.contains("search with your voice"))) return@mapNotNull null
+            if (!wantsThreeDot && el.role == "3-DOT") return@mapNotNull null
 
             var score = when {
                 wantsThreeDot && el.role == "3-DOT" -> 0.98
                 else -> ZenithAccessibilityService.phoneticMatchScore(query, normQuery, el.label)
             }
-            if (score < 0.52) return@mapNotNull null
+            if (score < 0.54) return@mapNotNull null
+
+            // Pure mathematical token-coverage ratio (zero hardcoded word lists, works in ALL languages & apps):
+            // Exact full-label match always beats labels carrying extra unmatched qualifier tokens.
+            if (lLow == qLow || normLabel == normQuery) {
+                score += 0.40
+            } else if (qTokens.isNotEmpty() && lTokens.isNotEmpty()) {
+                val overlap = qTokens.intersect(lTokens).size.toDouble()
+                val coverage = overlap / maxOf(qTokens.size, lTokens.size).toDouble()
+                val extraTokens = (lTokens.size - qTokens.size).coerceAtLeast(0)
+                score += (coverage - 0.5) * 0.30
+                if (!wantsSearch && extraTokens > 0) {
+                    score -= (extraTokens.coerceAtMost(3) * 0.14)
+                }
+            }
 
             if (el.isAvatar && !wantsProfile) score -= 0.70
             else if (el.isAvatar && wantsProfile) score += 0.25
-            else if (!wantsSearch && !wantsThreeDot && (el.isEditable || lLow.contains("ask meta ai or search"))) score -= 0.30
+            else if (!wantsSearch && !wantsThreeDot && el.isEditable) score -= 0.30
             else if (el.role in setOf("TAP", "TAP/HOLD", "BTN", "FAB", "3-DOT", "TOGGLE")) score += 0.08
 
-            if (score >= 0.52) el to score else null
+            if (score >= 0.56) el to score else null
         }.sortedByDescending { it.second }
 
         val best = scored.firstOrNull()
@@ -711,7 +797,11 @@ object UniversalAndroidAgent {
         val ok = performHybridClick(svc, el.rect, el.label, longClick = longClick)
         if (!ok) return AutomationActionResult(false, message = "Found \"${el.label}\" but click failed.")
 
-        val changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 280L)
+        var changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 280L)
+        if (!changed && !longClick) {
+            performDirectCoordinateTap(svc, el.rect, longClick = false)
+            changed = waitForUiTransition(svc, before, minWaitMs = 110L, maxWaitMs = 280L)
+        }
         val verb = if (longClick) "Selected" else "Tapped"
         val note = if (changed) "" else " [NOTE: Screen did not change]"
         return AutomationActionResult(true, message = "$verb \"${el.label}\".$note\n${buildUniversalScreenMap(svc)}")
@@ -1077,14 +1167,14 @@ object UniversalAndroidAgent {
         val w = dm.widthPixels.toFloat()
         val h = dm.heightPixels.toFloat()
         val (sx, sy, ex, ey) = when (direction.trim().uppercase()) {
-            "UP" -> arrayOf(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.78f)
+            "UP" -> arrayOf(w * 0.5f, h * 0.22f, w * 0.5f, h * 0.82f)
             "LEFT" -> arrayOf(w * 0.85f, h * 0.5f, w * 0.15f, h * 0.5f)
             "RIGHT" -> arrayOf(w * 0.15f, h * 0.5f, w * 0.85f, h * 0.5f)
-            else -> arrayOf(w * 0.5f, h * 0.76f, w * 0.5f, h * 0.24f)
+            else -> arrayOf(w * 0.5f, h * 0.80f, w * 0.5f, h * 0.16f)
         }
         val path = Path().apply { moveTo(sx, sy); lineTo(ex, ey) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 160L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 175L))
             .build()
         val (ok, detail) = svc.dispatchGestureAwait(gesture, 1400L)
         return if (ok) AutomationActionResult(true, message = "Scrolled $direction.")
@@ -1100,13 +1190,26 @@ object UniversalAndroidAgent {
         val clean = target.trim()
         if (clean.isEmpty()) return AutomationActionResult(false, message = "Target cannot be empty.")
 
+        var unchangedStreak = 0
         for (i in 0..maxSwipes) {
             val tap = tapByText(svc, clean)
             if (tap.success) return tap
             if (i < maxSwipes) {
+                val beforeFp = quickUiFingerprint(svc)
                 val sw = performUniversalScroll(svc, direction)
                 if (!sw.success) return sw
-                delay(160L)
+                val moved = waitForUiTransition(svc, beforeFp, minWaitMs = 110L, maxWaitMs = 240L)
+                if (!moved) {
+                    unchangedStreak++
+                    if (unchangedStreak >= 2) {
+                        return AutomationActionResult(
+                            false,
+                            message = "List ke end tak scroll kar liya, \"$clean\" nahi mila.\n${buildUniversalScreenMap(svc)}"
+                        )
+                    }
+                } else {
+                    unchangedStreak = 0
+                }
             }
         }
         return AutomationActionResult(false, message = "$maxSwipes scrolls ke baad \"$clean\" nahi mila.\n${buildUniversalScreenMap(svc)}")

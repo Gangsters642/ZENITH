@@ -57,7 +57,9 @@ class ZenithWakeWordService : Service() {
     private var state: AgentState = AgentState.WAKE_WORD
     private var consecutiveCommandTimeouts = 0
     private var activeCommandJob: Job? = null
-    private val bargeInDetector by lazy { VoiceBargeInDetector(serviceScope) }
+    private val bargeInDetector by lazy { VoiceBargeInDetector(serviceScope, applicationContext) }
+    private val speechController by lazy { UniversalSpeechController(serviceScope, bargeInDetector) }
+    private val turnOrchestrator by lazy { VoiceTurnOrchestrator(serviceScope) }
     @Volatile private var pendingClausePrefix: String = ""
     private var pendingSpeechBuffer = ""
     private var bufferHops = 0
@@ -265,8 +267,8 @@ class ZenithWakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 if (forCommand) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1650L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
                 }
             }
             sr.startListening(intent)
@@ -553,6 +555,8 @@ class ZenithWakeWordService : Service() {
         .build()
 
     override fun onDestroy() {
+        runCatching { speechController.stop(tts) }
+        runCatching { turnOrchestrator.clearAll() }
         runCatching { bargeInDetector.stop() }
         isStopping = true
         isPausedForActiveMic = false

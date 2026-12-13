@@ -233,6 +233,7 @@ class ChatRepository(
         var consecutiveToolFailures = 0
         var lastCallSig = ""
         var repeatCount = 0
+        var cotSelfHealCount = 0
         while (!isMock && round < 12) {
             val nativeCalls = currentResponse.toolCalls.map { tc ->
                 val argsObj = runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() }
@@ -240,7 +241,20 @@ class ChatRepository(
             }
             val xmlCalls = brainCore.extractToolCalls(finalRawText)
             val toolCalls = if (nativeCalls.isNotEmpty()) nativeCalls else xmlCalls
-            if (toolCalls.isEmpty()) break
+            if (toolCalls.isEmpty()) {
+                if ((BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) && cotSelfHealCount < 2 && round < 10) {
+                    cotSelfHealCount++
+                    workingConversation.add(ChatMessage(conversationId = convId, content = "[PROTOCOL]: If any required action (including return_to_zenith on failure or close_bar) is still pending, emit tool_calls directly NOW. Otherwise wrap ONLY your concise Master-facing reply in <zenith_reply>...</zenith_reply>.", sender = MessageSender.USER))
+                    val healed = aiProvider.generateReply(followUpRequest).getOrNull()
+                    if (healed != null) {
+                        finalRawText = healed.text
+                        toolCalls = healed.toolCalls
+                        round++
+                        continue
+                    }
+                }
+                break
+            }
             val sig = toolCalls.joinToString("|") { "${it.toolName}:${it.args}" }
             if (sig == lastCallSig) {
                 repeatCount++
@@ -283,12 +297,14 @@ class ChatRepository(
             for (idx in workingConversation.indices) {
                 val m = workingConversation[idx]
                 if (m.content.contains("ACTIVE APP:") || m.content.contains("--- UPDATED SCREEN ---") || m.content.contains("--- LOADED APP SCREEN ---")) {
-                    val compact = m.content
-                        .substringBefore("--- UPDATED SCREEN ---")
-                        .substringBefore("--- LOADED APP SCREEN ---").substringBefore("ACTIVE APP:")
-                        .trim() + " [older screen omitted]"
-                    workingConversation[idx] = m.copy(content = compact)
-                }
+                            val compacted = m.content.lines().joinToString("\n") { line ->
+                                if (line.contains("ACTIVE APP:") && line.contains("android_agent")) {
+                                    val cutAt = line.indexOf("ACTIVE APP:")
+                                    if (cutAt > 0) line.substring(0, cutAt) + "[older UI map trimmed]" else line
+                                } else line
+                            }
+                            m.copy(content = compacted)
+                        }
             }
 
             val assistantCallSummary = "Executed tool(s): ${toolCalls.joinToString(", ") { "${it.toolName}(${it.args})" }}"
@@ -344,6 +360,13 @@ class ChatRepository(
                 break
             }
             round++
+        }
+        if (!isMock) {
+            if (finalRawText.isBlank() || finalRawText.trimStart().startsWith("Executed tool(s):") || BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) {
+                val postLoopCleanFinal = aiProvider.generateReply(firstRequest).getOrNull()?.text.orEmpty()
+                if (postLoopCleanFinal.isNotBlank()) finalRawText = postLoopCleanFinal
+            }
+            finalRawText = BrainOutputSanitizer.sanitizeFinalReply(finalRawText)
         }
 
         var processed = brainCore.processModelReply(
