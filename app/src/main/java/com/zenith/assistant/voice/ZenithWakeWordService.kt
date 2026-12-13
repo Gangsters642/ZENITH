@@ -555,7 +555,7 @@ class ZenithWakeWordService : Service() {
         .build()
 
     override fun onDestroy() {
-        runCatching { speechController.stop(tts) }
+        runCatching { speechController.stop() }
         runCatching { turnOrchestrator.clearAll() }
         runCatching { bargeInDetector.stop() }
         isStopping = true

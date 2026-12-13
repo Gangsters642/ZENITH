@@ -745,7 +745,7 @@ object UniversalAndroidAgent {
 
         val qLow = query.lowercase()
         val normQuery = ZenithAccessibilityService.normalizePhonetic(query)
-        val qTokens = normQuery.split(Regex("\s+")).filter { it.isNotBlank() }.toSet()
+        val qTokens = normQuery.split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
         val wantsProfile = qLow.contains("profile") || qLow.contains("photo") || qLow.contains("dp") || qLow.contains("avatar")
         val wantsSearch = qLow.contains("search")
         val wantsThreeDot = THREE_DOT_KEYWORDS.any { qLow.contains(it) } || qLow == "dots"
@@ -753,7 +753,7 @@ object UniversalAndroidAgent {
         val scored = indexedElements.values.mapNotNull { el ->
             val lLow = el.label.lowercase()
             val normLabel = ZenithAccessibilityService.normalizePhonetic(el.label)
-            val lTokens = normLabel.split(Regex("\s+")).filter { it.isNotBlank() }.toSet()
+            val lTokens = normLabel.split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
 
             if (wantsSearch && (lLow.contains("voice search") || lLow.contains("search with your voice"))) return@mapNotNull null
             if (!wantsThreeDot && el.role == "3-DOT") return@mapNotNull null

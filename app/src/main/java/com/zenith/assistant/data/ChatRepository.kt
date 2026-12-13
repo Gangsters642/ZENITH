@@ -245,10 +245,17 @@ class ChatRepository(
                 if ((BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) && cotSelfHealCount < 2 && round < 10) {
                     cotSelfHealCount++
                     workingConversation.add(ChatMessage(conversationId = convId, content = "[PROTOCOL]: If any required action (including return_to_zenith on failure or close_bar) is still pending, emit tool_calls directly NOW. Otherwise wrap ONLY your concise Master-facing reply in <zenith_reply>...</zenith_reply>.", sender = MessageSender.USER))
-                    val healed = aiProvider.generateReply(followUpRequest).getOrNull()
+                    val healRequest = AIRequest(
+                        conversation = workingConversation,
+                        settings = effectiveSettings,
+                        memoryContext = preparedBrain.retrievedMemories,
+                        preparedSystemPrompt = preparedBrain.systemPrompt,
+                        availableTools = if (round < 10) registeredToolSpecs else emptyList()
+                    )
+                    val healed = aiProvider.generateReply(healRequest).getOrNull()
                     if (healed != null) {
+                        currentResponse = healed
                         finalRawText = healed.text
-                        toolCalls = healed.toolCalls
                         round++
                         continue
                     }
@@ -296,14 +303,14 @@ class ChatRepository(
             // Collapse older screen dumps in workingConversation so only the latest screen stays in focus
             for (idx in workingConversation.indices) {
                 val m = workingConversation[idx]
-                if (m.content.contains("ACTIVE APP:") || m.content.contains("--- UPDATED SCREEN ---") || m.content.contains("--- LOADED APP SCREEN ---")) {
+                if (idx < workingConversation.size - 2 && (m.content.contains("ACTIVE APP:") || m.content.contains("--- UPDATED SCREEN ---") || m.content.contains("--- LOADED APP SCREEN ---"))) {
                             val compacted = m.content.lines().joinToString("\n") { line ->
                                 if (line.contains("ACTIVE APP:") && line.contains("android_agent")) {
                                     val cutAt = line.indexOf("ACTIVE APP:")
                                     if (cutAt > 0) line.substring(0, cutAt) + "[older UI map trimmed]" else line
                                 } else line
                             }
-                            m.copy(content = compacted)
+                            workingConversation[idx] = m.copy(content = compacted)
                         }
             }
 
