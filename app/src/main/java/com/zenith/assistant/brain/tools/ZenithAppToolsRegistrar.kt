@@ -107,7 +107,7 @@ object ZenithAppToolsRegistrar {
             registry.register(
                 RegisteredTool(
                     name = "android_agent",
-                    parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["observe","open_app","open_settings","notifications","quick_settings","tap","tap_text","long_press","type","scroll","find_scroll","swipe_item","batch","back","home","recents","lock_screen","power_menu","open_url","wait"]},"target":{"type":"string","description":"App name (for open_app), visible text/chat/button/tab/3-dot label (for tap_text/long_press/find_scroll), or URL (for open_url)"},"id":{"type":"integer","description":"Element [ID] from the latest screen map (for tap, long_press, type, swipe_item)"},"text":{"type":"string","description":"Text to type (for type)"},"submit":{"type":"boolean","description":"Set true to press Send/Search/Post after typing"},"direction":{"type":"string","enum":["DOWN","UP","LEFT","RIGHT"]},"seconds":{"type":"integer","minimum":1,"maximum":5},"maxSwipes":{"type":"integer","minimum":1,"maximum":10},"steps":{"type":"array","description":"For action=batch: run up to 5 sequential actions locally in one turn for 3x speed (e.g. open_app -> tap_text -> type)","items":{"type":"object"}}},"required":["action"]}""",
+                    parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["observe","open_app","open_settings","return_to_zenith","notifications","quick_settings","close_bar","tap","tap_text","long_press","type","scroll","find_scroll","swipe_item","batch","back","home","recents","lock_screen","power_menu","open_url","wait"]},"target":{"type":"string","description":"App name (for open_app), visible text/chat/button/tab/3-dot label (for tap_text/long_press/find_scroll), or URL (for open_url)"},"id":{"type":"integer","description":"Element [ID] from the latest screen map (for tap, long_press, type, swipe_item)"},"text":{"type":"string","description":"Text to type (for type)"},"submit":{"type":"boolean","description":"Set true to press Send/Search/Post after typing"},"direction":{"type":"string","enum":["DOWN","UP","LEFT","RIGHT"]},"seconds":{"type":"integer","minimum":1,"maximum":5},"maxSwipes":{"type":"integer","minimum":1,"maximum":10},"detailed":{"type":"boolean","description":"Set true with observe when you need full 160-char titles/channel names"},"clear":{"type":"boolean","description":"Set true with type and empty text to clear an input box"},"steps":{"type":"array","description":"For action=batch: run up to 5 sequential actions locally in one turn for 3x speed (e.g. open_app -> tap_text -> type)","items":{"type":"object"}}},"required":["action"]}""",
                     purpose = "THE ONE UNIVERSAL ANDROID AUTOMATION TOOL: Controls ANY Android app (WhatsApp chats/messages/delete/status/contacts, YouTube, Gallery, Settings, Chrome, Instagram, etc.) via live screen observation + hybrid native click & gesture execution. Always returns the updated live screen map so you can chain steps smoothly until the full task is complete.",
                     inputSchema = """{"action":"open_app","target":"WhatsApp"}""",
                     permissionRequirement = "Android Accessibility Service",
@@ -122,7 +122,9 @@ object ZenithAppToolsRegistrar {
                             direction = args.optString("direction", "DOWN"),
                             seconds = args.optInt("seconds", 2),
                             maxSwipes = args.optInt("maxSwipes", 5),
-                            steps = args.optJSONArray("steps")
+                            steps = args.optJSONArray("steps"),
+                            detailed = args.optBoolean("detailed", false),
+                            clear = args.optBoolean("clear", false)
                         )
                         ToolExecutionResult(
                             toolName = "android_agent",

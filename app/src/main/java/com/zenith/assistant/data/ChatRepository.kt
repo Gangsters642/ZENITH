@@ -6,6 +6,7 @@ import com.zenith.assistant.ai.AIProvider
 import com.zenith.assistant.ai.AIRequest
 import com.zenith.assistant.agent.AgentExecutionContext
 import com.zenith.assistant.agent.withScopedTools
+import com.zenith.assistant.brain.BrainOutputSanitizer
 import com.zenith.assistant.brain.MasterMindBrain
 import com.zenith.assistant.brain.ZenithBrainCore
 import com.zenith.assistant.brain.tools.ParsedToolCall
@@ -228,6 +229,8 @@ class ChatRepository(
         // Real Brain Tool Execution Loop: supports BOTH native OpenAI tool_calls AND XML <zenith_tool_call>
         var round = 0
         val completedStepsLog = mutableListOf<String>()
+        val callSigCounts = mutableMapOf<String, Int>()
+        var consecutiveToolFailures = 0
         var lastCallSig = ""
         var repeatCount = 0
         while (!isMock && round < 12) {
@@ -248,6 +251,12 @@ class ChatRepository(
             }
 
             val executionResults = brainCore.executeToolCalls(toolCalls, convId)
+            val roundSig = toolCalls.joinToString("|") { "${it.toolName}:${it.args}" }
+            val repeatCount = (callSigCounts[roundSig] ?: 0) + 1
+            callSigCounts[roundSig] = repeatCount
+            val allFailedThisRound = executionResults.all { it.status != ToolExecutionStatus.COMPLETED }
+            consecutiveToolFailures = if (allFailedThisRound) consecutiveToolFailures + 1 else 0
+
             executionResults.forEach { r ->
                 val tag = if (r.status == ToolExecutionStatus.COMPLETED) "Tool OK" else "Tool Failed"
                 toolNotices.add("[$tag: ${r.toolName}] ${r.summary}")
@@ -324,6 +333,28 @@ class ChatRepository(
                 }
             } else {
                 finalRawText = brainCore.buildFallbackVerifiedSummary(executionResults)
+                break
+            }
+            if (repeatCount >= 2 || consecutiveToolFailures >= 3) {
+                // Circuit breaker: stop looping and force one clean honest summary reply!
+                val stopFinal = aiProvider.generateReply(
+                    AiRequest(
+                        provider = effectiveSettings.provider,
+                        model = effectiveSettings.model,
+                        apiKey = effectiveSettings.apiKey,
+                        baseUrl = effectiveSettings.baseUrl,
+                        systemPrompt = preparedBrain.preparedSystemPrompt,
+                        conversation = workingConversation + ChatMessage(
+                            conversationId = convId,
+                            content = "[SYSTEM STOP]: Target not found or repeated action detected. Stop calling tools now and give Master ONE short honest answer in his language (no English monologue).",
+                            sender = MessageSender.USER
+                        ),
+                        availableTools = emptyList()
+                    )
+                ).getOrNull()
+                if (stopFinal != null && stopFinal.text.isNotBlank()) {
+                    finalRawText = stopFinal.text
+                }
                 break
             }
             round++

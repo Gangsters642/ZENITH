@@ -19,11 +19,9 @@ import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Turbo Universal Android Automation Engine (`android_agent`).
- * - Smart early-exit UI change polling (zero wasted fixed sleeps)
- * - Optional `batch` multi-step execution inside a single LLM turn
- * - Compact token-light screen map (48 priority controls -> ~2x faster LLM rounds)
- * - Hybrid native AccessibilityNodeInfo + Main-Thread Gesture fallback
+ * Master Universal Android Automation Engine (`android_agent` v2.1).
+ * Controls ANY Android app + Quick Settings / Notification Bar + Origin App Return
+ * using Hybrid Native AccessibilityNodeInfo + Main-Thread Gesture fallback.
  */
 object UniversalAndroidAgent {
 
@@ -74,18 +72,16 @@ object UniversalAndroidAgent {
         return systemShadeRoot ?: svc.rootInActiveWindow
     }
 
-    /**
-     * Lightweight fingerprint of current UI tree so we break out of waits the millisecond UI updates.
-     */
     private fun quickUiFingerprint(svc: ZenithAccessibilityService): String {
         return runCatching {
             val root = getActiveWindowRoot(svc) ?: return ""
             val pkg = root.packageName?.toString().orEmpty()
             val c = root.childCount
             val sb = StringBuilder(pkg).append('#').append(c)
-            for (i in 0 until minOf(c, 5)) {
+            for (i in 0 until minOf(c, 6)) {
                 val ch = root.getChild(i)
-                sb.append('|').append(ch?.childCount ?: 0).append(':').append(ch?.text?.take(10) ?: ch?.contentDescription?.take(10) ?: "")
+                sb.append('|').append(ch?.childCount ?: 0)
+                    .append(':').append(ch?.text?.toString()?.take(14) ?: ch?.contentDescription?.toString()?.take(14) ?: "")
             }
             sb.toString()
         }.getOrDefault("")
@@ -95,18 +91,19 @@ object UniversalAndroidAgent {
         svc: ZenithAccessibilityService,
         beforeFp: String,
         minWaitMs: Long = 90L,
-        maxWaitMs: Long = 260L
-    ) {
+        maxWaitMs: Long = 280L
+    ): Boolean {
         delay(minWaitMs)
         var elapsed = minWaitMs
         while (elapsed < maxWaitMs) {
             if (quickUiFingerprint(svc) != beforeFp) {
-                delay(65L) // Let inner list/buttons settle cleanly
-                return
+                delay(70L)
+                return true
             }
             delay(50L)
             elapsed += 50L
         }
+        return quickUiFingerprint(svc) != beforeFp
     }
 
     suspend fun execute(
@@ -119,7 +116,9 @@ object UniversalAndroidAgent {
         direction: String = "DOWN",
         seconds: Int = 2,
         maxSwipes: Int = 5,
-        steps: JSONArray? = null
+        steps: JSONArray? = null,
+        detailed: Boolean = false,
+        clear: Boolean = false
     ): AutomationActionResult {
         val act = action.trim().lowercase()
 
@@ -129,6 +128,7 @@ object UniversalAndroidAgent {
         if (act == "open_app") return openAppAndObserve(appContext, target)
         if (act == "open_url") return openUrlAndObserve(appContext, target)
         if (act == "open_settings") return openSettingsAndObserve(appContext, target)
+        if (act == "return_to_zenith" || act == "return_home_app") return returnToZenithApp(appContext)
 
         val svc = ZenithAccessibilityService.instance
             ?: return AutomationActionResult(
@@ -139,13 +139,17 @@ object UniversalAndroidAgent {
 
         val activeRoot = getActiveWindowRoot(svc)
         val currentPkg = activeRoot?.packageName?.toString().orEmpty()
-        if (isSensitive(currentPkg) && act !in setOf("back", "home", "recents", "lock_screen", "power_menu", "notifications", "quick_settings")) {
+        if (isSensitive(currentPkg) && act !in setOf("back", "home", "recents", "lock_screen", "power_menu", "notifications", "quick_settings", "close_bar")) {
             return AutomationActionResult(false, message = "Privacy Guard: Sensitive financial/password app ($currentPkg) blocked.")
         }
 
         return when (act) {
             "observe" -> {
-                val map = buildUniversalScreenMap(svc)
+                val map = buildUniversalScreenMap(
+                    svc,
+                    maxItems = if (detailed) 72 else 52,
+                    maxLabelChars = if (detailed) 160 else 68
+                )
                 if (map.isBlank()) AutomationActionResult(false, message = "Active screen read nahi ho saki.")
                 else AutomationActionResult(true, message = "Observed.\n$map")
             }
@@ -164,15 +168,19 @@ object UniversalAndroidAgent {
                 else AutomationActionResult(false, message = "Provide id or target for long_press.")
             }
 
-            "type" -> typeUniversal(appContext, svc, id, text, submit)
+            "type" -> typeUniversal(appContext, svc, id, text, submit, clearOnly = clear && text.isEmpty())
 
             "scroll" -> {
                 val before = quickUiFingerprint(svc)
                 val ok = performUniversalScroll(svc, direction)
                 if (!ok.success) ok
                 else {
-                    waitForUiTransition(svc, before, minWaitMs = 100L, maxWaitMs = 200L)
-                    AutomationActionResult(true, message = "Scrolled $direction.\n${buildUniversalScreenMap(svc)}")
+                    val changed = waitForUiTransition(svc, before, minWaitMs = 130L, maxWaitMs = 280L)
+                    val note = if (changed) "" else " [Screen unchanged — end of list or still loading]"
+                    AutomationActionResult(
+                        true,
+                        message = "Scrolled $direction.$note\n${buildUniversalScreenMap(svc, maxItems = if (detailed) 72 else 52, maxLabelChars = if (detailed) 150 else 68)}"
+                    )
                 }
             }
 
@@ -201,6 +209,8 @@ object UniversalAndroidAgent {
                     else "Could not open Quick Settings."
                 )
             }
+
+            "close_bar" -> closeNotificationShade(svc)
 
             "back" -> {
                 val before = quickUiFingerprint(svc)
@@ -238,41 +248,121 @@ object UniversalAndroidAgent {
 
             else -> AutomationActionResult(
                 false,
-                message = "Unknown android_agent action '$action'. Use: observe, open_app, open_settings, notifications, quick_settings, tap, tap_text, long_press, type, scroll, find_scroll, swipe_item, batch, back, home, recents, open_url, wait."
+                message = "Unknown android_agent action '$action'. Use: observe, open_app, open_settings, return_to_zenith, notifications, quick_settings, close_bar, tap, tap_text, long_press, type, scroll, find_scroll, swipe_item, batch, back, home, recents, open_url, wait."
             )
         }
     }
 
+    private suspend fun returnToZenithApp(appContext: Context): AutomationActionResult {
+        val launch = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
+            ?: return AutomationActionResult(false, message = "Could not bring ZENITH app to front.")
+        launch.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        val ok = runCatching {
+            appContext.startActivity(launch)
+            true
+        }.getOrDefault(false)
+        if (ok) delay(280L)
+        return AutomationActionResult(
+            ok,
+            message = if (ok) "Returned to ZENITH chat." else "Could not return to ZENITH chat."
+        )
+    }
+
+    private suspend fun closeNotificationShade(svc: ZenithAccessibilityService): AutomationActionResult {
+        val before = quickUiFingerprint(svc)
+        var ok = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ok = runCatching {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            }.getOrDefault(false)
+        }
+        if (!ok) {
+            ok = svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        }
+        waitForUiTransition(svc, before, minWaitMs = 130L, maxWaitMs = 300L)
+        return AutomationActionResult(ok, message = if (ok) "Closed top bar." else "Could not close top bar.")
+    }
+
     /**
-     * Executes up to 5 sequential actions locally on-device in ONE LLM turn (eliminating extra API latency!).
+     * Executes up to 6 sequential actions locally on-device in ONE LLM turn:
+     * - Stale numeric ID guard: prevents clicking shifted IDs after a prior step changes the screen!
+     * - Post-submit content load wait: gives YouTube/Search results time to render before scrolling!
      */
     private suspend fun executeBatch(appContext: Context, steps: JSONArray): AutomationActionResult {
-        val count = minOf(steps.length(), 5)
+        val count = minOf(steps.length(), 6)
         val logs = mutableListOf<String>()
-        var lastResult = AutomationActionResult(true, message = "Empty batch.")
+        var screenMutated = false
+        var lastDetailed = false
+
         for (i in 0 until count) {
             val stepObj = steps.optJSONObject(i) ?: continue
-            val stepAct = stepObj.optString("action").trim()
-            if (stepAct.isEmpty() || stepAct.equals("batch", ignoreCase = true)) continue
+            val stepAct = stepObj.optString("action").trim().lowercase()
+            if (stepAct.isEmpty() || stepAct == "batch") continue
+
+            val stepId = stepObj.optInt("id", -1)
+            val stepTarget = stepObj.optString("target", "")
+            val stepSubmit = stepObj.optBoolean("submit", false)
+            val stepDetailed = stepObj.optBoolean("detailed", false)
+            if (stepDetailed) lastDetailed = true
+
+            // Guard against Bug #5: never use a stale numeric ID after an earlier step changed the UI
+            if (screenMutated && stepId > 0 && stepTarget.isBlank() && stepAct in setOf("tap", "long_press", "swipe_item")) {
+                val freshMap = ZenithAccessibilityService.instance?.let { buildUniversalScreenMap(it) }.orEmpty()
+                return AutomationActionResult(
+                    true,
+                    message = "Batch paused before step ${i + 1} (screen changed, pick fresh ID from below): ${logs.joinToString(" -> ")}\n$freshMap"
+                )
+            }
+
+            val svcBefore = ZenithAccessibilityService.instance
+            val fpBefore = svcBefore?.let { quickUiFingerprint(it) }.orEmpty()
+
             val res = execute(
                 appContext = appContext,
                 action = stepAct,
-                target = stepObj.optString("target", ""),
-                id = stepObj.optInt("id", -1),
+                target = stepTarget,
+                id = stepId,
                 text = stepObj.optString("text", ""),
-                submit = stepObj.optBoolean("submit", false),
+                submit = stepSubmit,
                 direction = stepObj.optString("direction", "DOWN"),
                 seconds = stepObj.optInt("seconds", 2),
-                maxSwipes = stepObj.optInt("maxSwipes", 5)
+                maxSwipes = stepObj.optInt("maxSwipes", 5),
+                detailed = stepDetailed,
+                clear = stepObj.optBoolean("clear", false)
             )
-            lastResult = res
+
             val shortMsg = res.message.substringBefore("\nACTIVE APP:").trim()
             logs.add("${i + 1}. $stepAct: $shortMsg")
+
             if (!res.success) {
-                return AutomationActionResult(false, res.requiresPermission, "Batch stopped at step ${i + 1}:\n${logs.joinToString("\n")}\n${res.message.substringAfter("\n", "")}")
+                return AutomationActionResult(
+                    false,
+                    res.requiresPermission,
+                    "Batch stopped at step ${i + 1}:\n${logs.joinToString("\n")}\n${res.message.substringAfter("\n", "")}"
+                )
+            }
+
+            if (stepAct in setOf("open_app", "open_settings", "tap", "tap_text", "long_press", "scroll", "back", "notifications", "quick_settings", "close_bar")) {
+                screenMutated = true
+            }
+
+            // Bug #7 Fix: after submitting a search (e.g. YouTube), wait smartly for results to finish loading before scrolling!
+            if (stepAct == "type" && stepSubmit && i < count - 1 && svcBefore != null) {
+                val afterSubmitFp = quickUiFingerprint(svcBefore)
+                waitForUiTransition(svcBefore, afterSubmitFp, minWaitMs = 450L, maxWaitMs = 1350L)
+                screenMutated = true
+            } else if (svcBefore != null && fpBefore != quickUiFingerprint(svcBefore)) {
+                screenMutated = true
             }
         }
-        val finalScreen = ZenithAccessibilityService.instance?.let { buildUniversalScreenMap(it) }.orEmpty()
+
+        val finalScreen = ZenithAccessibilityService.instance?.let {
+            buildUniversalScreenMap(it, maxItems = if (lastDetailed) 72 else 52, maxLabelChars = if (lastDetailed) 160 else 68)
+        }.orEmpty()
         return AutomationActionResult(true, message = "Batch done (${logs.size} steps): ${logs.joinToString(" -> ")}\n$finalScreen")
     }
 
@@ -354,7 +444,6 @@ object UniversalAndroidAgent {
         }.getOrDefault(false)
         if (!started) return AutomationActionResult(false, message = "\"$label\" open karne mein error aaya.")
 
-        // Fast 100ms polling up to 1.4s — breaks immediately as soon as app renders!
         val svc = ZenithAccessibilityService.instance
         if (svc != null) {
             var waited = 0L
@@ -367,8 +456,7 @@ object UniversalAndroidAgent {
                     break
                 }
             }
-            val map = buildUniversalScreenMap(svc)
-            return AutomationActionResult(true, message = "Opened $label.\n$map")
+            return AutomationActionResult(true, message = "Opened $label.\n${buildUniversalScreenMap(svc)}")
         }
         return AutomationActionResult(true, message = "Opened $label.")
     }
@@ -391,11 +479,11 @@ object UniversalAndroidAgent {
         return AutomationActionResult(true, message = "Opened $url.")
     }
 
-    /**
-     * Compact, Token-Diet Universal Screen Map (48 highest-priority interactive items).
-     * Cuts LLM input tokens ~50% per round -> noticeably faster responses on every step!
-     */
-    fun buildUniversalScreenMap(svc: ZenithAccessibilityService, maxItems: Int = 48): String {
+    fun buildUniversalScreenMap(
+        svc: ZenithAccessibilityService,
+        maxItems: Int = 52,
+        maxLabelChars: Int = 68
+    ): String {
         return runCatching {
             val root = getActiveWindowRoot(svc) ?: return ""
             val pkg = root.packageName?.toString().orEmpty()
@@ -422,7 +510,7 @@ object UniversalAndroidAgent {
             val rect = Rect()
 
             fun walk(node: AccessibilityNodeInfo?, inheritedClickable: Boolean, inheritedLongClickable: Boolean) {
-                if (node == null || collected.size >= 360) return
+                if (node == null || collected.size >= 380) return
 
                 var curClickable = inheritedClickable
                 var curLong = inheritedLongClickable
@@ -495,14 +583,14 @@ object UniversalAndroidAgent {
                             "TAP/HOLD" -> if (zone == "TOP" || zone == "BOT") 95 else 86
                             "TAP" -> if (zone == "TOP" || zone == "BOT") 93 else 82
                             "AVATAR" -> 25
-                            else -> if (zone == "TOP" || zone == "BOT") 76 else 48
+                            else -> if (zone == "TOP" || zone == "BOT") 76 else 52
                         }
 
                         val compactLabel = (if (role == "3-DOT" && !rawLabel.lowercase().contains("3-dot")) "$rawLabel(3-dot)" else rawLabel)
                             .replace(Regex("\\s+"), " ")
-                            .take(44)
+                            .take(maxLabelChars)
 
-                        val dedupKey = "$role|${compactLabel.take(30)}@${cx / 22},${cy / 22}"
+                        val dedupKey = "$role|${compactLabel.take(36)}@${cx / 22},${cy / 22}"
                         if (seen.add(dedupKey)) {
                             collected.add(
                                 CandidateNode(zone, role, compactLabel, Rect(rect), priority, node.isEditable, isAvatar)
@@ -512,7 +600,7 @@ object UniversalAndroidAgent {
                 }
 
                 for (i in 0 until node.childCount) {
-                    if (collected.size >= 360) break
+                    if (collected.size >= 380) break
                     walk(node.getChild(i), curClickable, curLong)
                 }
             }
@@ -552,8 +640,9 @@ object UniversalAndroidAgent {
         val before = quickUiFingerprint(svc)
         val ok = performHybridClick(svc, target.rect, target.label, longClick = false)
         if (!ok) return AutomationActionResult(false, message = "Could not tap [$id] (${target.label}).")
-        waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 260L)
-        return AutomationActionResult(true, message = "Tapped [$id] \"${target.label}\".\n${buildUniversalScreenMap(svc)}")
+        val changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 260L)
+        val note = if (changed) "" else " [NOTE: Screen did not change — do NOT tap same element again]"
+        return AutomationActionResult(true, message = "Tapped [$id] \"${target.label}\".$note\n${buildUniversalScreenMap(svc)}")
     }
 
     private suspend fun longPressById(svc: ZenithAccessibilityService, id: Int): AutomationActionResult {
@@ -601,20 +690,20 @@ object UniversalAndroidAgent {
                 wantsThreeDot && el.role == "3-DOT" -> 0.98
                 else -> ZenithAccessibilityService.phoneticMatchScore(query, normQuery, el.label)
             }
-            if (score < 0.50) return@mapNotNull null
+            if (score < 0.52) return@mapNotNull null
 
             if (el.isAvatar && !wantsProfile) score -= 0.70
             else if (el.isAvatar && wantsProfile) score += 0.25
             else if (!wantsSearch && !wantsThreeDot && (el.isEditable || lLow.contains("ask meta ai or search"))) score -= 0.30
             else if (el.role in setOf("TAP", "TAP/HOLD", "BTN", "FAB", "3-DOT", "TOGGLE")) score += 0.08
 
-            if (score >= 0.50) el to score else null
+            if (score >= 0.52) el to score else null
         }.sortedByDescending { it.second }
 
         val best = scored.firstOrNull()
             ?: return AutomationActionResult(
                 false,
-                message = "Screen par \"$query\" nahi mila. Try find_scroll:\n${buildUniversalScreenMap(svc)}"
+                message = "Screen par \"$query\" nahi mila.\n${buildUniversalScreenMap(svc)}"
             )
 
         val el = best.first
@@ -622,9 +711,10 @@ object UniversalAndroidAgent {
         val ok = performHybridClick(svc, el.rect, el.label, longClick = longClick)
         if (!ok) return AutomationActionResult(false, message = "Found \"${el.label}\" but click failed.")
 
-        waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 280L)
+        val changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 280L)
         val verb = if (longClick) "Selected" else "Tapped"
-        return AutomationActionResult(true, message = "$verb \"${el.label}\".\n${buildUniversalScreenMap(svc)}")
+        val note = if (changed) "" else " [NOTE: Screen did not change]"
+        return AutomationActionResult(true, message = "$verb \"${el.label}\".$note\n${buildUniversalScreenMap(svc)}")
     }
 
     private suspend fun performHybridClick(
@@ -711,7 +801,8 @@ object UniversalAndroidAgent {
         svc: ZenithAccessibilityService,
         id: Int,
         text: String,
-        submit: Boolean
+        submit: Boolean,
+        clearOnly: Boolean = false
     ): AutomationActionResult {
         val root0 = getActiveWindowRoot(svc)
             ?: return AutomationActionResult(false, message = "No active window to type into.")
@@ -747,15 +838,17 @@ object UniversalAndroidAgent {
         runCatching { editNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
         delay(45L)
 
+        // ACTION_SET_TEXT ALWAYS cleanly replaces/overwrites any existing text (no Select-All needed!)
+        val finalText = if (clearOnly) "" else text
         val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, finalText)
         }
         var typedOk = runCatching { editNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
 
-        if (!typedOk) {
+        if (!typedOk && finalText.isNotEmpty()) {
             typedOk = runCatching {
                 val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("ZENITH_INPUT", text))
+                cm.setPrimaryClip(ClipData.newPlainText("ZENITH_INPUT", finalText))
                 editNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 editNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             }.getOrDefault(false)
@@ -765,12 +858,16 @@ object UniversalAndroidAgent {
             return AutomationActionResult(false, message = "Text input box mein likha nahi ja saka.\n${buildUniversalScreenMap(svc)}")
         }
 
-        if (!submit) {
-            delay(80L)
-            return AutomationActionResult(true, message = "Typed \"$text\" (not sent).\n${buildUniversalScreenMap(svc)}")
+        if (clearOnly) {
+            delay(70L)
+            return AutomationActionResult(true, message = "Cleared text field.\n${buildUniversalScreenMap(svc)}")
         }
 
-        // Fast poll up to 220ms for Send button to swap in (usually appears in 50-100ms!)
+        if (!submit) {
+            delay(80L)
+            return AutomationActionResult(true, message = "Replaced/Typed \"$finalText\" (not sent).\n${buildUniversalScreenMap(svc)}")
+        }
+
         var waited = 0L
         while (waited < 220L) {
             delay(55L)
@@ -778,8 +875,8 @@ object UniversalAndroidAgent {
             if (getActiveWindowRoot(svc)?.let { findExplicitSendButton(it) } != null) break
         }
 
-        val (sentOk, sendMsg) = submitActiveInputVerified(svc, editNode, text)
-        delay(120L)
+        val (sentOk, sendMsg) = submitActiveInputVerified(svc, editNode, finalText)
+        delay(130L)
         return AutomationActionResult(sentOk, message = "$sendMsg\n${buildUniversalScreenMap(svc)}")
     }
 
@@ -987,7 +1084,7 @@ object UniversalAndroidAgent {
         }
         val path = Path().apply { moveTo(sx, sy); lineTo(ex, ey) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 150L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 160L))
             .build()
         val (ok, detail) = svc.dispatchGestureAwait(gesture, 1400L)
         return if (ok) AutomationActionResult(true, message = "Scrolled $direction.")

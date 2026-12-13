@@ -57,6 +57,8 @@ class ZenithWakeWordService : Service() {
     private var state: AgentState = AgentState.WAKE_WORD
     private var consecutiveCommandTimeouts = 0
     private var activeCommandJob: Job? = null
+    private val bargeInDetector by lazy { VoiceBargeInDetector(serviceScope) }
+    @Volatile private var pendingClausePrefix: String = ""
     private var pendingSpeechBuffer = ""
     private var bufferHops = 0
 
@@ -257,12 +259,14 @@ class ZenithWakeWordService : Service() {
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5).toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 if (forCommand) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1650L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
                 }
             }
             sr.startListening(intent)
@@ -457,7 +461,8 @@ class ZenithWakeWordService : Service() {
     }
 
     private fun sanitizeSpokenReply(raw: String, isActionCommand: Boolean = false): String {
-        var cleaned = raw
+        val preClean = ZenithVoiceNormalizer.cleanForNaturalTts(com.zenith.assistant.brain.BrainOutputSanitizer.sanitizeFinalReply(raw))
+        var cleaned = preClean
             .replace(Regex("\\*+|`|#+"), "")
             .replace(Regex("\\[[^\\]]{12,}\\]"), "")
             .replace(Regex("(?i)(tapped element \\[\\d+\\][^.!\\n]*[.!]?|long-pressed element \\[\\d+\\][^.!\\n]*[.!]?|tool_result[^\\n]*|executed global action[^.!\\n]*[.!]?)"), "")
@@ -548,6 +553,7 @@ class ZenithWakeWordService : Service() {
         .build()
 
     override fun onDestroy() {
+        runCatching { bargeInDetector.stop() }
         isStopping = true
         isPausedForActiveMic = false
         activeInstance = null
