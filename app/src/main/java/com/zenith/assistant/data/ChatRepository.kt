@@ -242,7 +242,7 @@ class ChatRepository(
             val xmlCalls = brainCore.extractToolCalls(finalRawText)
             val toolCalls = if (nativeCalls.isNotEmpty()) nativeCalls else xmlCalls
             if (toolCalls.isEmpty()) {
-                if ((BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) && cotSelfHealCount < 2 && round < 10) {
+                if (BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) && cotSelfHealCount < 2 && round < 10) {
                     cotSelfHealCount++
                     workingConversation.add(ChatMessage(conversationId = convId, content = "[PROTOCOL]: If any required action (including return_to_zenith on failure or close_bar) is still pending, emit tool_calls directly NOW. Otherwise wrap ONLY your concise Master-facing reply in <zenith_reply>...</zenith_reply>.", sender = MessageSender.USER))
                     val healRequest = AIRequest(
@@ -369,7 +369,7 @@ class ChatRepository(
             round++
         }
         if (!isMock) {
-            if (finalRawText.isBlank() || finalRawText.trimStart().startsWith("Executed tool(s):") || BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) {
+            if (finalRawText.isBlank() || finalRawText.trimStart().startsWith("Executed tool(s):") || BrainOutputSanitizer.isLeakedChainOfThought(finalRawText)) {
                 val postLoopCleanFinal = aiProvider.generateReply(firstRequest).getOrNull()?.text.orEmpty()
                 if (postLoopCleanFinal.isNotBlank()) finalRawText = postLoopCleanFinal
             }
