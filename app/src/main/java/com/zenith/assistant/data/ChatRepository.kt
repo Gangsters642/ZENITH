@@ -337,21 +337,7 @@ class ChatRepository(
             }
             if (repeatCount >= 2 || consecutiveToolFailures >= 3) {
                 // Circuit breaker: stop looping and force one clean honest summary reply!
-                val stopFinal = aiProvider.generateReply(
-                    AiRequest(
-                        provider = effectiveSettings.provider,
-                        model = effectiveSettings.model,
-                        apiKey = effectiveSettings.apiKey,
-                        baseUrl = effectiveSettings.baseUrl,
-                        systemPrompt = preparedBrain.preparedSystemPrompt,
-                        conversation = workingConversation + ChatMessage(
-                            conversationId = convId,
-                            content = "[SYSTEM STOP]: Target not found or repeated action detected. Stop calling tools now and give Master ONE short honest answer in his language (no English monologue).",
-                            sender = MessageSender.USER
-                        ),
-                        availableTools = emptyList()
-                    )
-                ).getOrNull()
+                val stopFinal = aiProvider.generateReply(firstRequest).getOrNull()
                 if (stopFinal != null && stopFinal.text.isNotBlank()) {
                     finalRawText = stopFinal.text
                 }
