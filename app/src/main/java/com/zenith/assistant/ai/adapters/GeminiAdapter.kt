@@ -174,7 +174,9 @@ class GeminiAdapter(
             val textBuilder = StringBuilder()
             if (parts != null) {
                 for (i in 0 until parts.length()) {
-                    val partText = parts.optJSONObject(i)?.optString("text")
+                    val partObj = parts.optJSONObject(i)
+                    if (partObj?.optBoolean("thought", false) == true) continue
+                    val partText = partObj?.optString("text")
                     if (!partText.isNullOrEmpty()) textBuilder.append(partText)
                 }
             }

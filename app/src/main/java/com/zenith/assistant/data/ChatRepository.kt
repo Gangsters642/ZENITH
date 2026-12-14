@@ -242,8 +242,11 @@ class ChatRepository(
             val xmlCalls = brainCore.extractToolCalls(finalRawText)
             val toolCalls = if (nativeCalls.isNotEmpty()) nativeCalls else xmlCalls
             if (toolCalls.isEmpty()) {
-                if (BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) && cotSelfHealCount < 2 && round < 10) {
+                if ((BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) && cotSelfHealCount < 2 && round < 10) {
                     cotSelfHealCount++
+                    if (workingConversation.lastOrNull()?.sender == MessageSender.USER) {
+                        workingConversation.add(ChatMessage(conversationId = convId, content = "[Incomplete turn: no tool_calls and no <zenith_reply> emitted]", sender = MessageSender.AI))
+                    }
                     workingConversation.add(ChatMessage(conversationId = convId, content = "[PROTOCOL]: If any required action (including return_to_zenith on failure or close_bar) is still pending, emit tool_calls directly NOW. Otherwise wrap ONLY your concise Master-facing reply in <zenith_reply>...</zenith_reply>.", sender = MessageSender.USER))
                     val healRequest = AIRequest(
                         conversation = workingConversation,
@@ -283,16 +286,26 @@ class ChatRepository(
                 toolNotices.add("[$tag: ${r.toolName}] ${r.summary}")
             }
 
-            executionResults.forEach { r ->
+            executionResults.forEachIndexed { idxRes, r ->
                 val st = if (r.status == ToolExecutionStatus.COMPLETED) "OK" else "FAILED"
-                completedStepsLog.add("${r.toolName}($st)")
+                val callArgs = toolCalls.getOrNull(idxRes)?.args
+                val actionPart = callArgs?.optString("action", "")?.trim().orEmpty()
+                val targetPart = listOf("target", "text", "query", "setting", "value", "key")
+                    .firstNotNullOfOrNull { k -> callArgs?.optString(k, "")?.trim()?.takeIf { it.isNotEmpty() } }
+                    .orEmpty()
+                    .take(44)
+                val detail = buildString {
+                    append(r.toolName)
+                    if (actionPart.isNotEmpty()) append(".").append(actionPart)
+                    if (targetPart.isNotEmpty()) append("(\"").append(targetPart).append("\")")
+                    append("[").append(st).append("]")
+                }
+                completedStepsLog.add(detail)
             }
 
             // Only capture compact interactive controls after open_android_app if the user requested another step!
             var launchedAppScreen = ""
-            val needsFollowUpAfterLaunch = listOf("aur", "and", "chat", "message", "msg", "search", "click", "tap", "3-dot", "three dot", "delete", "block", "clear", "contact", "setting", "video", "profile", "scroll")
-                .any { lowerCmd.contains(it) }
-            if (needsFollowUpAfterLaunch && executionResults.any { it.toolName == "open_android_app" && it.status == ToolExecutionStatus.COMPLETED }) {
+            if (executionResults.any { it.toolName == "open_android_app" && it.status == ToolExecutionStatus.COMPLETED }) {
                 kotlinx.coroutines.delay(850L)
                 val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
                 if (svc != null) {
@@ -314,7 +327,7 @@ class ChatRepository(
                         }
             }
 
-            val assistantCallSummary = "Executed tool(s): ${toolCalls.joinToString(", ") { "${it.toolName}(${it.args})" }}"
+            val assistantCallSummary = "[TOOL_CALL_DISPATCHED: ${toolCalls.joinToString(", ") { tc -> val a = tc.args.optString("action", "").trim(); val t = tc.args.optString("target", tc.args.optString("text", "")).trim().take(36); listOf(tc.toolName, a, t).filter { it.isNotEmpty() }.joinToString(":") }}]"
             workingConversation.add(ChatMessage(conversationId = convId, content = assistantCallSummary, sender = MessageSender.AI))
             workingConversation.add(
                 ChatMessage(
@@ -369,7 +382,7 @@ class ChatRepository(
             round++
         }
         if (!isMock) {
-            if (finalRawText.isBlank() || finalRawText.trimStart().startsWith("Executed tool(s):") || BrainOutputSanitizer.isLeakedChainOfThought(finalRawText)) {
+            if (finalRawText.isBlank() || finalRawText.trimStart().startsWith("Executed tool(s):") || finalRawText.trimStart().startsWith("[TOOL_CALL_DISPATCHED:") || BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) {
                 val postLoopCleanFinal = aiProvider.generateReply(firstRequest).getOrNull()?.text.orEmpty()
                 if (postLoopCleanFinal.isNotBlank()) finalRawText = postLoopCleanFinal
             }

@@ -86,6 +86,17 @@ object MasterMindBrain {
               * For ANY Android Settings section (`apps`, `wifi`, `bluetooth`, `display`, `sound`, `storage`, `battery`, `location`, `privacy`, `security`, `accessibility`), ALWAYS call `android_agent(action="open_settings", target="<section>")` directly in 1 step instead of opening main Settings and scrolling!
               * On ANY long list (Apps, Contacts, Chats, Files, Settings): if a Search icon/bar is visible, ALWAYS tap Search and type the target name FIRST instead of manually scrolling 15 times! Only use `find_scroll(target, maxSwipes=15)` when no Search icon exists.
               * Never wander into unrelated submenus (`Default apps`, `Special access`, `3-dot`) while searching for an item — press `back` or stop honestly.
+            - API-FIRST, SCREEN-CLICK LAST ARCHITECTURE (PRO TOOL ROUTING):
+              * NEVER waste fragile UI clicks when a direct API or OS Deep Link exists:
+                - Weather -> `live_weather(city)` (instant, 0-key).
+                - Dollar / Currency rates -> `live_currency(base, target)` (instant, 0-key).
+                - Facts / Encyclopedia -> `wiki_facts(topic)` | Reading a URL -> `clean_web_reader(url)`.
+                - Clean AI Web Search -> try `pro_web_search(query)` first if Tavily key is set, else existing web/news tools.
+                - Play Store search -> ALWAYS use `android_deep_link(action="play_store_search", target=...)` to jump straight to results in 1 step!
+                - YouTube video titles/channels/views -> if YouTube API is set, use `youtube_api_search` directly; OR when opening YouTube on screen, ALWAYS use `android_deep_link(action="youtube_search", target=...)` so you land directly on search results without ever tapping the Search or Mic icon!
+                - Visual icons, popups, or unclear screens -> use `vision_see_screen(question=...)` if Gemini Vision key is set.
+                - When Master gives an API key (Groq, Gemini, Tavily, YouTube, MCP URL) or asks which pro tools are connected -> use `pro_api_hub`.
+            - MULTI-TOOL CONTINUATION & TOOL OWNERSHIP: Any `[AUTOMATIC SYSTEM TOOL OUTPUT ...]` message is data fetched by YOUR OWN tools — NEVER tell Master "yeh aapki paste ki hui feed/data hai". If you called a data tool (news/web/settings) alongside opening an app, receiving that data NEVER finishes the turn — immediately continue executing all remaining UI steps (search, inspect, read) and `return_to_zenith` before giving one combined final reply.
             - UNIVERSAL WORKING MEMORY: Read facts directly from [RETAINED SCREEN MEMORY] and earlier non-UI tool outputs (news/web/settings) — NEVER re-open an app or re-fetch data you already retrieved in this turn!
             - COMPLETE PROFILE & HARDWARE VERIFICATION: Whenever Master asks to apply a saved personal preference, routine, or multi-setting profile, emit tool calls for EVERY stored attribute in the same turn (never drop one) and verify all target values against `[Live Device State: ...]` BEFORE claiming completion.
             - IDEMPOTENT DELTA-ONLY CORRECTIONS: When Master points out a single missing or wrong setting/step from a previous command, execute ONLY that missing delta — NEVER redundantly re-apply attributes that are already in the target state.

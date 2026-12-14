@@ -78,6 +78,9 @@ object ZenithAppToolsRegistrar {
         enableNavigationTool: Boolean = true
     ) {
         registerMemoryTools(registry, memoryManager)
+        if (appContext != null) {
+            registerProEcosystemTools(registry, appContext)
+        }
 
         if (conversationDao != null || chatRepository != null) {
             registerConversationTools(registry, conversationDao, chatRepository)
@@ -2282,6 +2285,230 @@ object ZenithAppToolsRegistrar {
                         toolName = "navigate_to_screen",
                         status = ToolExecutionStatus.COMPLETED,
                         summary = "Navigated to $raw screen."
+                    )
+                }
+            )
+        )
+    }
+
+    private fun registerProEcosystemTools(registry: ZenithToolRegistry, appContext: Context) {
+        registry.register(
+            RegisteredTool(
+                name = "pro_api_hub",
+                parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["status","set_key","clear_key"]},"service":{"type":"string","enum":["groq","gemini","tavily","youtube","mcp_url"]},"value":{"type":"string"}},"required":["action"]}""",
+                purpose = "Check status of ZENITH Pro external tools or save/clear free API keys (groq, gemini, tavily, youtube, mcp_url).",
+                inputSchema = """{"action":"status|set_key|clear_key","service":"groq|gemini|tavily|youtube|mcp_url","value":"API key or URL"}""",
+                handler = { args, _ ->
+                    when (args.optString("action").trim().lowercase()) {
+                        "status" -> ToolExecutionResult(
+                            toolName = "pro_api_hub",
+                            status = ToolExecutionStatus.COMPLETED,
+                            summary = ZenithApiHub.getStatusReport(appContext)
+                        )
+                        "set_key" -> {
+                            val svc = args.optString("service").trim()
+                            val value = args.optString("value", args.optString("key", "")).trim()
+                            ZenithApiHub.saveKey(appContext, svc, value).fold(
+                                onSuccess = { saved ->
+                                    ToolExecutionResult(
+                                        toolName = "pro_api_hub",
+                                        status = ToolExecutionStatus.COMPLETED,
+                                        summary = "Saved '$saved' key in ZENITH Pro API Hub.\n${ZenithApiHub.getStatusReport(appContext)}"
+                                    )
+                                },
+                                onFailure = { err ->
+                                    ToolExecutionResult(
+                                        toolName = "pro_api_hub",
+                                        status = ToolExecutionStatus.FAILED,
+                                        summary = err.message ?: "Failed to save key."
+                                    )
+                                }
+                            )
+                        }
+                        "clear_key" -> {
+                            val svc = args.optString("service").trim()
+                            val ok = ZenithApiHub.clearKey(appContext, svc)
+                            ToolExecutionResult(
+                                toolName = "pro_api_hub",
+                                status = if (ok) ToolExecutionStatus.COMPLETED else ToolExecutionStatus.FAILED,
+                                summary = if (ok) "Cleared '$svc' key from API Hub." else "Unknown service '$svc'."
+                            )
+                        }
+                        else -> ToolExecutionResult(
+                            toolName = "pro_api_hub",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "Use action: status, set_key, or clear_key."
+                        )
+                    }
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "live_weather",
+                parametersSchemaJson = """{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""",
+                purpose = "Get instant real-time weather, temperature, humidity, wind, and daily forecast for any city via Open-Meteo (zero key, 0.3s).",
+                inputSchema = """{"city":"Faisalabad"}""",
+                handler = { args, _ ->
+                    val city = args.optString("city", "Faisalabad").trim()
+                    ProFreeApisEngine.fetchLiveWeather(city).fold(
+                        onSuccess = { ToolExecutionResult(toolName = "live_weather", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                        onFailure = { ToolExecutionResult(toolName = "live_weather", status = ToolExecutionStatus.FAILED, summary = it.message ?: "Weather lookup failed") }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "live_currency",
+                parametersSchemaJson = """{"type":"object","properties":{"base":{"type":"string"},"target":{"type":"string"},"amount":{"type":"number"}},"required":["base","target"]}""",
+                purpose = "Get live real-time foreign exchange / currency conversion rates (e.g., USD to PKR, SAR to PKR) directly via Open ER-API.",
+                inputSchema = """{"base":"USD","target":"PKR","amount":1}""",
+                handler = { args, _ ->
+                    val base = args.optString("base", "USD").trim()
+                    val target = args.optString("target", "PKR").trim()
+                    val amt = args.optDouble("amount", 1.0).takeIf { !it.isNaN() && it > 0.0 } ?: 1.0
+                    ProFreeApisEngine.fetchCurrencyRate(base, target, amt).fold(
+                        onSuccess = { ToolExecutionResult(toolName = "live_currency", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                        onFailure = { ToolExecutionResult(toolName = "live_currency", status = ToolExecutionStatus.FAILED, summary = it.message ?: "Currency lookup failed") }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "clean_web_reader",
+                parametersSchemaJson = """{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}""",
+                purpose = "Read clean article text from any http/https webpage URL via Jina Reader (r.jina.ai) without HTML clutter.",
+                inputSchema = """{"url":"https://example.com/article"}""",
+                handler = { args, _ ->
+                    val url = args.optString("url").trim()
+                    ProFreeApisEngine.readWebpageClean(url).fold(
+                        onSuccess = { ToolExecutionResult(toolName = "clean_web_reader", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                        onFailure = { ToolExecutionResult(toolName = "clean_web_reader", status = ToolExecutionStatus.FAILED, summary = it.message ?: "Webpage read failed") }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "wiki_facts",
+                parametersSchemaJson = """{"type":"object","properties":{"topic":{"type":"string"}},"required":["topic"]}""",
+                purpose = "Fetch concise, verified factual summaries from Wikipedia REST API instantly (zero key).",
+                inputSchema = """{"topic":"SpaceX Starship"}""",
+                handler = { args, _ ->
+                    val topic = args.optString("topic").trim()
+                    ProFreeApisEngine.fetchWikipediaSummary(topic).fold(
+                        onSuccess = { ToolExecutionResult(toolName = "wiki_facts", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                        onFailure = { ToolExecutionResult(toolName = "wiki_facts", status = ToolExecutionStatus.FAILED, summary = it.message ?: "Wikipedia lookup failed") }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "pro_web_search",
+                parametersSchemaJson = """{"type":"object","properties":{"query":{"type":"string"},"max_results":{"type":"integer"}},"required":["query"]}""",
+                purpose = "Run AI-optimized clean web search via Tavily API (uses free Tavily key in Pro API Hub).",
+                inputSchema = """{"query":"latest cricket score Pakistan","max_results":5}""",
+                handler = { args, _ ->
+                    val query = args.optString("query").trim()
+                    val maxR = args.optInt("max_results", 5)
+                    ProFreeApisEngine.aiWebSearch(appContext, query, maxR).fold(
+                        onSuccess = { ToolExecutionResult(toolName = "pro_web_search", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                        onFailure = { ToolExecutionResult(toolName = "pro_web_search", status = ToolExecutionStatus.FAILED, summary = it.message ?: "Tavily search unavailable") }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "youtube_api_search",
+                parametersSchemaJson = """{"type":"object","properties":{"query":{"type":"string"},"max_results":{"type":"integer"}},"required":["query"]}""",
+                purpose = "Search YouTube directly via YouTube Data API v3 to get exact video titles, channel names, view counts, and URLs in 0.4s without fragile UI clicking.",
+                inputSchema = """{"query":"SpaceX Starship launch","max_results":5}""",
+                handler = { args, _ ->
+                    val query = args.optString("query").trim()
+                    val maxR = args.optInt("max_results", 5)
+                    ProFreeApisEngine.searchYouTubeApi(appContext, query, maxR).fold(
+                        onSuccess = { ToolExecutionResult(toolName = "youtube_api_search", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                        onFailure = { ToolExecutionResult(toolName = "youtube_api_search", status = ToolExecutionStatus.FAILED, summary = it.message ?: "YouTube API unavailable") }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "android_deep_link",
+                parametersSchemaJson = """{"type":"object","properties":{"action":{"type":"string","enum":["play_store_search","play_store_app","youtube_search","youtube_watch","maps_search","whatsapp_chat","dial","open_url"]},"target":{"type":"string"}},"required":["action","target"]}""",
+                purpose = "Jump directly to Play Store search, YouTube search/video, Maps, WhatsApp number, Dialer, or Web URL in 1 native OS Intent (eliminates search-bar clicking).",
+                inputSchema = """{"action":"play_store_search|youtube_search|youtube_watch|maps_search|whatsapp_chat|dial|open_url","target":"Telegram"}""",
+                handler = { args, _ ->
+                    val action = args.optString("action").trim()
+                    val target = args.optString("target", args.optString("query", "")).trim()
+                    AndroidDeepLinkLauncher.launch(appContext, action, target).fold(
+                        onSuccess = { msg ->
+                            kotlinx.coroutines.delay(950L)
+                            val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
+                            val screen = svc?.seeInteractiveControlsOnly(maxItems = 34).orEmpty()
+                            val combined = if (screen.isNotBlank()) "$msg\n--- LOADED DEEP-LINK SCREEN ---\n$screen" else msg
+                            ToolExecutionResult(toolName = "android_deep_link", status = ToolExecutionStatus.COMPLETED, summary = combined)
+                        },
+                        onFailure = { ToolExecutionResult(toolName = "android_deep_link", status = ToolExecutionStatus.FAILED, summary = it.message ?: "Deep link failed") }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "vision_see_screen",
+                parametersSchemaJson = """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}""",
+                purpose = "Capture a live screenshot of the phone screen and inspect it visually via Gemini 2.5 Flash Vision when Accessibility text is unclear or icon-only.",
+                inputSchema = """{"question":"What icons, popup options, or exact app rating/size are visible on screen?"}""",
+                handler = { args, _ ->
+                    val question = args.optString("question", "Describe the visible screen, active popups, and key data clearly.").trim()
+                    val svc = com.zenith.assistant.automation.ZenithAccessibilityService.instance
+                        ?: return@RegisteredTool ToolExecutionResult(
+                            toolName = "vision_see_screen",
+                            status = ToolExecutionStatus.FAILED,
+                            summary = "Accessibility Service is not enabled."
+                        )
+                    val shot = com.zenith.assistant.automation.AccessibilityScreenshotHelper.captureJpegBase64(svc)
+                    shot.fold(
+                        onSuccess = { b64 ->
+                            ProFreeApisEngine.analyzeScreenshotWithGeminiVision(appContext, b64, question).fold(
+                                onSuccess = { ToolExecutionResult(toolName = "vision_see_screen", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                                onFailure = { ToolExecutionResult(toolName = "vision_see_screen", status = ToolExecutionStatus.FAILED, summary = it.message ?: "Vision analysis failed") }
+                            )
+                        },
+                        onFailure = { err ->
+                            ToolExecutionResult(toolName = "vision_see_screen", status = ToolExecutionStatus.FAILED, summary = err.message ?: "Screenshot failed")
+                        }
+                    )
+                }
+            )
+        )
+
+        registry.register(
+            RegisteredTool(
+                name = "mcp_bridge",
+                parametersSchemaJson = """{"type":"object","properties":{"tool_name":{"type":"string"},"arguments_json":{"type":"string"}},"required":["tool_name"]}""",
+                purpose = "Call an external MCP / webhook tool server configured in ZENITH Pro API Hub.",
+                inputSchema = """{"tool_name":"external_tool","arguments_json":"{}"}""",
+                handler = { args, _ ->
+                    val tName = args.optString("tool_name").trim()
+                    val argObj = runCatching { JSONObject(args.optString("arguments_json", "{}")) }.getOrElse { JSONObject() }
+                    ProFreeApisEngine.callMcpBridge(appContext, tName, argObj).fold(
+                        onSuccess = { ToolExecutionResult(toolName = "mcp_bridge", status = ToolExecutionStatus.COMPLETED, summary = it) },
+                        onFailure = { ToolExecutionResult(toolName = "mcp_bridge", status = ToolExecutionStatus.FAILED, summary = it.message ?: "MCP bridge failed") }
                     )
                 }
             )

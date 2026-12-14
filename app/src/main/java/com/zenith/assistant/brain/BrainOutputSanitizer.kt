@@ -13,7 +13,7 @@ object BrainOutputSanitizer {
     private val OPEN_REPLY_TAG = Regex("(?is)<zenith_reply>([\\s\\S]*)$")
     private val CLOSED_THINK_TAG = Regex("(?is)<(think|reasoning|analysis)>[\\s\\S]*?</\\1>")
     private val UNCLOSED_THINK_TAG = Regex("(?is)<(think|reasoning|analysis)>[\\s\\S]*$")
-    private val RAW_TOOL_LOG_LINE = Regex("(?im)^\\s*(Executed tool\\(s\\):|Invoked ZENITH tools:).*$")
+    private val RAW_TOOL_LOG_LINE = Regex("(?im)^\\s*(Executed tool\\(s\\):|Invoked ZENITH tools:|\\[TOOL_CALL_DISPATCHED:[^\\]]*\\]).*$")
 
     fun hasProtocolReply(raw: String): Boolean {
         val m = REPLY_ENVELOPE.find(raw)

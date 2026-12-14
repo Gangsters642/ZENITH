@@ -702,7 +702,8 @@ object UniversalAndroidAgent {
         val before = quickUiFingerprint(svc)
         val ok = performHybridClick(svc, target.rect, target.label, longClick = false)
         if (!ok) return AutomationActionResult(false, message = "Could not tap [$id] (${target.label}).")
-        var changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 260L)
+        val isMenuTrigger = target.role == "3-DOT"
+        var changed = waitForUiTransition(svc, before, minWaitMs = if (isMenuTrigger) 190L else 95L, maxWaitMs = if (isMenuTrigger) 420L else 260L)
         if (!changed) {
             // Auto-retry with physical coordinate tap for toolbar icons (e.g. Search apps) that swallow ACTION_CLICK
             performDirectCoordinateTap(svc, target.rect, longClick = false)
@@ -755,7 +756,8 @@ object UniversalAndroidAgent {
             val normLabel = ZenithAccessibilityService.normalizePhonetic(el.label)
             val lTokens = normLabel.split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
 
-            if (wantsSearch && (lLow.contains("voice search") || lLow.contains("search with your voice"))) return@mapNotNull null
+            val wantsVoice = qLow.contains("voice") || qLow.contains("mic") || qLow.contains("speak") || qLow.contains("dictat")
+            if (wantsSearch && !wantsVoice && (lLow.contains("voice") || lLow.contains("mic") || lLow.contains("speak") || lLow.contains("dictat") || lLow.contains("audio"))) return@mapNotNull null
             if (!wantsThreeDot && el.role == "3-DOT") return@mapNotNull null
 
             var score = when {
@@ -780,6 +782,7 @@ object UniversalAndroidAgent {
 
             if (el.isAvatar && !wantsProfile) score -= 0.70
             else if (el.isAvatar && wantsProfile) score += 0.25
+            else if (wantsSearch && el.isEditable) score += 0.25
             else if (!wantsSearch && !wantsThreeDot && el.isEditable) score -= 0.30
             else if (el.role in setOf("TAP", "TAP/HOLD", "BTN", "FAB", "3-DOT", "TOGGLE")) score += 0.08
 
@@ -797,7 +800,8 @@ object UniversalAndroidAgent {
         val ok = performHybridClick(svc, el.rect, el.label, longClick = longClick)
         if (!ok) return AutomationActionResult(false, message = "Found \"${el.label}\" but click failed.")
 
-        var changed = waitForUiTransition(svc, before, minWaitMs = 95L, maxWaitMs = 280L)
+        val isMenuTrigger = longClick || el.role == "3-DOT"
+        var changed = waitForUiTransition(svc, before, minWaitMs = if (isMenuTrigger) 190L else 95L, maxWaitMs = if (isMenuTrigger) 420L else 280L)
         if (!changed && !longClick) {
             performDirectCoordinateTap(svc, el.rect, longClick = false)
             changed = waitForUiTransition(svc, before, minWaitMs = 110L, maxWaitMs = 280L)

@@ -254,13 +254,13 @@ class OpenAICompatibleAdapter(
             val messageObj = firstChoice?.optJSONObject("message")
 
             // CRITICAL FIX: org.json optString() returns literal "null" when JSON value is null
+            val hadReasoningOnly = messageObj?.safeNonNullString("content") == null && !messageObj?.safeNonNullString("reasoning_content").isNullOrBlank()
             val content = messageObj?.safeNonNullString("content")
-                ?: messageObj?.safeNonNullString("reasoning_content")
                 ?: ""
 
             val parsedToolCalls = parseNativeToolCalls(messageObj)
 
-            if (content.isBlank() && parsedToolCalls.isEmpty()) {
+            if (content.isBlank() && parsedToolCalls.isEmpty() && !hadReasoningOnly) {
                 Result.failure(
                     GatewayHttpException(
                         ConnectionStatus.UNSUPPORTED_FORMAT,
