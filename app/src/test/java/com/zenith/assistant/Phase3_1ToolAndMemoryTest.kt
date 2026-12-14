@@ -168,7 +168,7 @@ class Phase3_1ToolAndMemoryTest {
                 } else {
                     assertTrue("Follow-up must contain verified tool result", last.contains("[ZENITH_TOOL_RESULTS]"))
                     assertTrue(last.contains("COMPLETED"))
-                    Result.success(AIResponse(text = "Verified: All 2 memories have been permanently erased from your Memory Vault.", modelUsed = "real-model"))
+                    Result.success(AIResponse(text = "<zenith_reply>Verified: All 2 memories have been permanently erased from your Memory Vault.</zenith_reply>", modelUsed = "real-model"))
                 }
             }
             override suspend fun testConnection(settings: AppSettings) = Result.success("OK")
