@@ -49,8 +49,8 @@ import com.zenith.assistant.update.UpdateStatus
 import com.zenith.assistant.viewmodel.UpdateViewModel
 import java.util.Locale
 
-private val UpdateGreen = Color(0xFF1EE6A8)
-private val UpdateAmber = Color(0xFFFFB74D)
+private val UpdateGreen = Color(0xFF22B887)
+private val UpdateAmber = Color(0xFFD9821E)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -62,7 +62,7 @@ import com.zenith.assistant.ui.components.GlassCard
 import com.zenith.assistant.overlay.ZenithFloatingBubbleService
 import com.zenith.assistant.viewmodel.RoutinesViewModel
 
-private val Phase5Green = Color(0xFF1EE6A8)
+private val Phase5Green = Color(0xFF22B887)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

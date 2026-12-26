@@ -23,8 +23,8 @@ android {
         applicationId = "com.zenith.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "2.3.0"
+        versionCode = 39
+        versionName = "2.4.0"
 
         buildConfigField("String", "GITHUB_OWNER", "\"Gangsters642\"")
         buildConfigField("String", "GITHUB_REPO", "\"ZENITH\"")

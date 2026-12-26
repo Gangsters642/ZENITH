@@ -48,10 +48,10 @@ import com.zenith.assistant.web.ZenithLiveAgentBus
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val ProCyan = Color(0xFF00F5FF)
-private val ProPurple = Color(0xFF9D4EDD)
-private val ProPink = Color(0xFFFF2E93)
-private val ProDarkBg = Color(0xFF0C1326)
+private val ProCyan = Color(0xFF258BEB)
+private val ProPurple = Color(0xFF8175E8)
+private val ProPink = Color(0xFFE04868)
+private val ProDarkBg = Color(0xFFEDF2FF)
 
 @Composable
 fun ProOrbitalSpinner(modifier: Modifier = Modifier.size(26.dp)) {
@@ -131,8 +131,8 @@ fun ProSearchModeToggleBar(modifier: Modifier = Modifier) {
             },
             colors = FilterChipDefaults.filterChipColors(
                 selectedContainerColor = ProPurple.copy(alpha = 0.24f),
-                selectedLabelColor = Color(0xFFD5A6FF),
-                selectedLeadingIconColor = Color(0xFFD5A6FF)
+                selectedLabelColor = Color(0xFF8175E8),
+                selectedLeadingIconColor = Color(0xFF8175E8)
             )
         )
     }
@@ -171,7 +171,7 @@ fun ProLiveSearchCard(modifier: Modifier = Modifier) {
                             Text(
                                 text = progress.headline,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFD8E4FF),
+                                color = Color(0xFF142B59),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -185,7 +185,7 @@ fun ProLiveSearchCard(modifier: Modifier = Modifier) {
                         Text(
                             text = "• $step",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF94A8D0),
+                            color = Color(0xFF647493),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -203,7 +203,7 @@ fun ProLiveSearchCard(modifier: Modifier = Modifier) {
                         progress.sources.forEach { src ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFF16213E),
+                                color = Color(0xFFE2EBFF),
                                 border = BorderStroke(0.8.dp, ProCyan.copy(alpha = 0.35f))
                             ) {
                                 Text(

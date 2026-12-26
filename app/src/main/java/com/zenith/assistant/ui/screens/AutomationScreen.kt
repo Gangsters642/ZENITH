@@ -55,8 +55,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zenith.assistant.ui.components.GlassCard
 import com.zenith.assistant.viewmodel.AutomationViewModel
 
-private val AutoGreen = Color(0xFF1EE6A8)
-private val AutoAmber = Color(0xFFFFB74D)
+private val AutoGreen = Color(0xFF22B887)
+private val AutoAmber = Color(0xFFD9821E)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

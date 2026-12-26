@@ -1,5 +1,9 @@
 package com.zenith.assistant.ui.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,7 +55,23 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
 
     NavHost(
         navController = navController,
-        startDestination = ZenithRoutes.HOME
+        startDestination = ZenithRoutes.HOME,
+        enterTransition = {
+            fadeIn(animationSpec = tween(220)) + slideIntoContainer(
+                AnimatedContentTransitionScope.SlideDirection.Start,
+                animationSpec = tween(240),
+                initialOffset = { it / 8 }
+            )
+        },
+        exitTransition = { fadeOut(animationSpec = tween(180)) },
+        popEnterTransition = {
+            fadeIn(animationSpec = tween(220)) + slideIntoContainer(
+                AnimatedContentTransitionScope.SlideDirection.End,
+                animationSpec = tween(240),
+                initialOffset = { it / 8 }
+            )
+        },
+        popExitTransition = { fadeOut(animationSpec = tween(180)) }
     ) {
         composable(ZenithRoutes.HOME) {
             val vm: HomeViewModel = viewModel(factory = factory)

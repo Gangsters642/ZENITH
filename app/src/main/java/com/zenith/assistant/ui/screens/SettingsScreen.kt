@@ -92,8 +92,8 @@ import com.zenith.assistant.ui.components.GlassCard
 import com.zenith.assistant.viewmodel.SettingsViewModel
 import java.util.Locale
 
-private val StatusGreen = Color(0xFF1EE6A8)
-private val StatusAmber = Color(0xFFFFB74D)
+private val StatusGreen = Color(0xFF22B887)
+private val StatusAmber = Color(0xFFD9821E)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1002,14 +1002,14 @@ private fun ActionPill(
 }
 // === VIP_SETTINGS_HUB_COMPONENTS_V2 ===
 
-private val VipCardSurface = Color(0xFF121A33)
-private val VipCardElevated = Color(0xFF182342)
-private val VipCyan = Color(0xFF00F5FF)
-private val VipBlue = Color(0xFF3A86FF)
-private val VipPurple = Color(0xFF9D4EDD)
-private val VipPink = Color(0xFFFF2E93)
-private val VipEmerald = Color(0xFF1EE6A8)
-private val VipAmber = Color(0xFFFFB703)
+private val VipCardSurface = Color(0xFFEDF2FF)
+private val VipCardElevated = Color(0xFFF3F6FF)
+private val VipCyan = Color(0xFF258BEB)
+private val VipBlue = Color(0xFF258BEB)
+private val VipPurple = Color(0xFF8175E8)
+private val VipPink = Color(0xFFE04868)
+private val VipEmerald = Color(0xFF22B887)
+private val VipAmber = Color(0xFFD9821E)
 
 @Composable
 private fun VipSettingsControlCenterHub(
@@ -1045,7 +1045,7 @@ private fun VipSettingsControlCenterHub(
                 Text(
                     text = "Clean, separated settings for APIs, Automation & Pablo Voice",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFDCE8FF)
+                    color = Color(0xFF142B59)
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
@@ -1059,7 +1059,7 @@ private fun VipSettingsControlCenterHub(
                     )
                     VipMiniPill(
                         text = if (wakeActive || bubbleActive) "Pablo Live" else "Standby",
-                        accent = if (wakeActive || bubbleActive) VipCyan else Color(0xFF8899BB)
+                        accent = if (wakeActive || bubbleActive) VipCyan else Color(0xFF647493)
                     )
                 }
             }
@@ -1180,7 +1180,7 @@ private fun VipSectionTopHeader(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFA7B8D8)
+                color = Color(0xFF647493)
             )
         }
     }
@@ -1235,7 +1235,7 @@ private fun VipAutomationAndWakeHub(
                         Text(
                             text = if (bubbleRunning) "Active over all apps • Tap to speak, drag to X to close" else "Turn ON for 1-tap floating Pablo orb",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (bubbleRunning) VipEmerald else Color(0xFF9EB0D2)
+                            color = if (bubbleRunning) VipEmerald else Color(0xFF647493)
                         )
                     }
                     Switch(
@@ -1267,7 +1267,7 @@ private fun VipAutomationAndWakeHub(
                         Text(
                             text = if (wakeRunning) "Listening in background • Say Hey Pablo or Hey" else "Enable hands-free background voice assistant",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (wakeRunning) VipEmerald else Color(0xFF9EB0D2)
+                            color = if (wakeRunning) VipEmerald else Color(0xFF647493)
                         )
                     }
                     Switch(
@@ -1396,7 +1396,7 @@ private fun VipPermissionRow(
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9EB0D2), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF647493), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             VipMiniPill(
                 text = customBadge ?: if (granted) "READY" else "ENABLE",
@@ -1458,7 +1458,7 @@ private fun VipFeaturedCategoryCard(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFA7B8D8),
+                    color = Color(0xFF647493),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1502,7 +1502,7 @@ private fun VipCompactCategoryCard(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFA7B8D8), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF647493), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
