@@ -203,8 +203,7 @@ class ZenithBrainCore(
                         .trim()
                         .takeIf { it.isNotBlank() }
                 }.distinct()
-                summaryLines.joinToString("
-").ifBlank { "Requested action completed." }
+                summaryLines.joinToString("\n").ifBlank { "Requested action completed." }
             }
         }
     }

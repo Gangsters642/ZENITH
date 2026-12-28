@@ -71,7 +71,7 @@ object UniversalAndroidAgent {
         )
         sessionStepLogs.add(entry)
         return entry
-    }""
+    }
 
     private val EXPLICIT_SEND_LABELS = setOf("send", "submit", "post", "publish", "بھیجیں", "भेजें")
     private val KB_SUBMIT_LABELS = setOf("search", "go", "done", "enter", "send", "next", "تلاش", "खोजें")
