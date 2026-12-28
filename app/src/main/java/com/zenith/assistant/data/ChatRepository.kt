@@ -232,7 +232,8 @@ class ChatRepository(
         val callSigCounts = mutableMapOf<String, Int>()
         var consecutiveToolFailures = 0
         var lastCallSig = ""
-        var repeatCount = 0
+        var consecutiveRepeatCount = 0
+        var lastExecutionResults: List<ToolExecutionResult> = emptyList()
         var cotSelfHealCount = 0
         while (!isMock && round < 12) {
             val nativeCalls = currentResponse.toolCalls.map { tc ->
@@ -267,17 +268,18 @@ class ChatRepository(
             }
             val sig = toolCalls.joinToString("|") { "${it.toolName}:${it.args}" }
             if (sig == lastCallSig) {
-                repeatCount++
-                if (repeatCount >= 2) break
+                consecutiveRepeatCount++
+                if (consecutiveRepeatCount >= 2) break
             } else {
                 lastCallSig = sig
-                repeatCount = 0
+                consecutiveRepeatCount = 0
             }
 
             val executionResults = brainCore.executeToolCalls(toolCalls, convId)
+            lastExecutionResults = executionResults
             val roundSig = toolCalls.joinToString("|") { "${it.toolName}:${it.args}" }
-            val repeatCount = (callSigCounts[roundSig] ?: 0) + 1
-            callSigCounts[roundSig] = repeatCount
+            val totalSameSigCount = (callSigCounts[roundSig] ?: 0) + 1
+            callSigCounts[roundSig] = totalSameSigCount
             val allFailedThisRound = executionResults.all { it.status != ToolExecutionStatus.COMPLETED }
             consecutiveToolFailures = if (allFailedThisRound) consecutiveToolFailures + 1 else 0
 
@@ -316,15 +318,17 @@ class ChatRepository(
             // Collapse older screen dumps in workingConversation so only the latest screen stays in focus
             for (idx in workingConversation.indices) {
                 val m = workingConversation[idx]
-                if (idx < workingConversation.size - 2 && (m.content.contains("ACTIVE APP:") || m.content.contains("--- UPDATED SCREEN ---") || m.content.contains("--- LOADED APP SCREEN ---"))) {
-                            val compacted = m.content.lines().joinToString("\n") { line ->
-                                if (line.contains("ACTIVE APP:") && line.contains("android_agent")) {
-                                    val cutAt = line.indexOf("ACTIVE APP:")
-                                    if (cutAt > 0) line.substring(0, cutAt) + "[older UI map trimmed]" else line
-                                } else line
-                            }
-                            workingConversation[idx] = m.copy(content = compacted)
-                        }
+                if (idx < workingConversation.size - 1 && (m.content.contains("[RAW_UI_TREE]") || m.content.contains("ACTIVE APP:"))) {
+                    val trimmedTree = m.content.substringBefore("[RAW_UI_TREE]").trim()
+                    val compacted = if (trimmedTree.contains("ACTIVE APP:")) {
+                        trimmedTree.substringBefore("ACTIVE APP:").trim() + "
+[older UI tree trimmed]"
+                    } else {
+                        trimmedTree + "
+[older UI tree trimmed]"
+                    }
+                    workingConversation[idx] = m.copy(content = compacted)
+                }
             }
 
             val assistantCallSummary = "[TOOL_CALL_DISPATCHED: ${toolCalls.joinToString(", ") { tc -> val a = tc.args.optString("action", "").trim(); val t = tc.args.optString("target", tc.args.optString("text", "")).trim().take(36); listOf(tc.toolName, a, t).filter { it.isNotEmpty() }.joinToString(":") }}]"
@@ -365,28 +369,62 @@ class ChatRepository(
             if (followUp.isSuccess) {
                 currentResponse = followUp.getOrThrow()
                 finalRawText = currentResponse.text.ifBlank {
-                    brainCore.buildFallbackVerifiedSummary(executionResults)
+                    brainCore.buildFallbackVerifiedSummary(executionResults, cleaned, completedStepsLog)
                 }
             } else {
-                finalRawText = brainCore.buildFallbackVerifiedSummary(executionResults)
+                finalRawText = brainCore.buildFallbackVerifiedSummary(executionResults, cleaned, completedStepsLog)
                 break
             }
-            if (repeatCount >= 2 || consecutiveToolFailures >= 3) {
-                // Circuit breaker: stop looping and force one clean honest summary reply!
-                val stopFinal = aiProvider.generateReply(firstRequest).getOrNull()
-                if (stopFinal != null && stopFinal.text.isNotBlank()) {
-                    finalRawText = stopFinal.text
+            if (totalSameSigCount >= 3 || consecutiveRepeatCount >= 2 || consecutiveToolFailures >= 3) {
+                val summaryRequest = followUpRequest.copy(availableTools = emptyList())
+                val stopFinal = aiProvider.generateReply(summaryRequest).getOrNull()
+                finalRawText = if (stopFinal != null && stopFinal.text.isNotBlank()) {
+                    stopFinal.text
+                } else {
+                    brainCore.buildFallbackVerifiedSummary(executionResults, cleaned, completedStepsLog)
                 }
                 break
             }
             round++
         }
         if (!isMock) {
-            if (finalRawText.isBlank() || finalRawText.trimStart().startsWith("Executed tool(s):") || finalRawText.trimStart().startsWith("[TOOL_CALL_DISPATCHED:") || BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) {
-                val postLoopCleanFinal = aiProvider.generateReply(firstRequest).getOrNull()?.text.orEmpty()
-                if (postLoopCleanFinal.isNotBlank()) finalRawText = postLoopCleanFinal
+            val allowDiag = BrainOutputSanitizer.isDiagnosticDumpRequested(cleaned)
+            val needsSummaryHeal = finalRawText.isBlank() ||
+                finalRawText.trimStart().startsWith("Executed tool(s):") ||
+                finalRawText.trimStart().startsWith("[TOOL_CALL_DISPATCHED:") ||
+                (!allowDiag && (finalRawText.contains("ACTIVE APP:") || finalRawText.contains("[RAW_UI_TREE]"))) ||
+                BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) ||
+                (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))
+            if (needsSummaryHeal && lastExecutionResults.isNotEmpty()) {
+                val summaryConvo = workingConversation + ChatMessage(
+                    conversationId = convId,
+                    content = "[FINAL REPORT INSTRUCTION]: Do NOT call any tools. Summarize clearly in plain human-readable language what was completed, what remains incomplete (if anything), and the exact reason. Do NOT output raw UI trees or node IDs.",
+                    sender = MessageSender.USER
+                )
+                val summaryReq = AIRequest(
+                    conversation = summaryConvo,
+                    settings = effectiveSettings,
+                    memoryContext = preparedBrain.retrievedMemories,
+                    preparedSystemPrompt = preparedBrain.systemPrompt,
+                    availableTools = emptyList()
+                )
+                val postLoopCleanFinal = aiProvider.generateReply(summaryReq).getOrNull()?.text.orEmpty()
+                finalRawText = if (postLoopCleanFinal.isNotBlank()) {
+                    postLoopCleanFinal
+                } else {
+                    brainCore.buildFallbackVerifiedSummary(lastExecutionResults, cleaned, completedStepsLog)
+                }
             }
-            finalRawText = BrainOutputSanitizer.sanitizeFinalReply(finalRawText)
+            val safeFallback = if (lastExecutionResults.isNotEmpty()) {
+                brainCore.buildFallbackVerifiedSummary(lastExecutionResults, cleaned, completedStepsLog)
+            } else {
+                "Task check complete. Please let me know if you need anything else."
+            }
+            finalRawText = BrainOutputSanitizer.sanitizeFinalReply(
+                raw = finalRawText,
+                fallback = safeFallback,
+                allowRawDiagnostics = allowDiag
+            )
         }
 
         var processed = brainCore.processModelReply(

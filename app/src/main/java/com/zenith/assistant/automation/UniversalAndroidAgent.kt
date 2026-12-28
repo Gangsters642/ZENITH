@@ -31,11 +31,47 @@ object UniversalAndroidAgent {
         val role: String,
         val rect: Rect,
         val isEditable: Boolean,
-        val isAvatar: Boolean
+        val isAvatar: Boolean,
+        val generation: Int = 0
     )
 
     private val indexedElements = ConcurrentHashMap<Int, IndexedElement>()
+    @Volatile private var screenGeneration: Int = 0
     @Volatile private var lastExternalScreenMap: String = ""
+    private val sessionStepLogs = java.util.Collections.synchronizedList(mutableListOf<AgentStepLog>())
+
+    fun clearSessionLogs() {
+        sessionStepLogs.clear()
+    }
+
+    fun getSessionLogs(): List<AgentStepLog> = synchronized(sessionStepLogs) { sessionStepLogs.toList() }
+
+    private fun recordStep(
+        state: AgentTaskState,
+        objective: String,
+        target: String,
+        action: String,
+        execResult: String,
+        verifyResult: String,
+        changed: Boolean,
+        screenSummary: String,
+        failureReason: String? = null
+    ): AgentStepLog {
+        val entry = AgentStepLog(
+            stepNumber = sessionStepLogs.size + 1,
+            taskState = state,
+            objective = objective,
+            selectedTarget = target,
+            actionDispatched = action,
+            executionResult = execResult,
+            verificationResult = verifyResult,
+            screenChanged = changed,
+            newScreenSummary = screenSummary,
+            failureReason = failureReason
+        )
+        sessionStepLogs.add(entry)
+        return entry
+    }""
 
     private val EXPLICIT_SEND_LABELS = setOf("send", "submit", "post", "publish", "بھیجیں", "भेजें")
     private val KB_SUBMIT_LABELS = setOf("search", "go", "done", "enter", "send", "next", "تلاش", "खोजें")
@@ -151,8 +187,34 @@ object UniversalAndroidAgent {
                     maxItems = if (detailed) 72 else 52,
                     maxLabelChars = if (detailed) 160 else 68
                 )
-                if (map.isBlank()) AutomationActionResult(false, message = "Active screen read nahi ho saki.")
-                else AutomationActionResult(true, message = "Observed.\n$map")
+                if (map.isBlank()) {
+                    val log = recordStep(
+                        AgentTaskState.FAILED, "Observe active screen", currentPkg, "observe",
+                        "Failed to read screen", "No window root available", false, "", "Active screen unavailable"
+                    )
+                    AutomationActionResult(
+                        success = false,
+                        message = "Active screen could not be read.",
+                        taskState = AgentTaskState.FAILED,
+                        verified = false,
+                        stepLog = log
+                    )
+                } else {
+                    val semantic = SemanticScreenInterpreter.buildSemanticHeader(currentPkg, map)
+                    val log = recordStep(
+                        AgentTaskState.OBSERVING, "Observe active screen", currentPkg, "observe",
+                        "Screen captured", "Observation ready (task still in progress — select next action)", false, semantic
+                    )
+                    AutomationActionResult(
+                        success = true,
+                        message = "SCREEN OBSERVATION (Task still in progress — execute next required step):\n$semantic\n[RAW_UI_TREE]\n$map",
+                        taskState = AgentTaskState.OBSERVING,
+                        verified = true,
+                        screenChanged = false,
+                        semanticSummary = semantic,
+                        stepLog = log
+                    )
+                }
             }
 
             "tap" -> {
@@ -498,7 +560,21 @@ object UniversalAndroidAgent {
                     break
                 }
             }
-            return AutomationActionResult(true, message = "Opened $label.\n${buildUniversalScreenMap(svc)}")
+            val map = buildUniversalScreenMap(svc)
+            val semantic = SemanticScreenInterpreter.buildSemanticHeader(targetPkg, map)
+            val log = recordStep(
+                AgentTaskState.VERIFYING, "Open $label", label, "open_app($label)",
+                "Launched $label", "Foreground app verified ($targetPkg)", true, semantic
+            )
+            return AutomationActionResult(
+                success = true,
+                message = "Opened $label.\n$semantic\n[RAW_UI_TREE]\n$map",
+                taskState = AgentTaskState.VERIFYING,
+                verified = true,
+                screenChanged = true,
+                semanticSummary = semantic,
+                stepLog = log
+            )
         }
         return AutomationActionResult(true, message = "Opened $label.")
     }
@@ -532,6 +608,7 @@ object UniversalAndroidAgent {
             if (isSensitive(pkg)) return "[PRIVACY GUARD: Sensitive app $pkg]"
 
             indexedElements.clear()
+            val currentGen = ++screenGeneration
             val dm = svc.resources.displayMetrics
             val screenW = dm.widthPixels.coerceAtLeast(1)
             val screenH = dm.heightPixels.coerceAtLeast(1)
@@ -662,7 +739,7 @@ object UniversalAndroidAgent {
                 val ordered = items.sortedWith(compareBy({ it.rect.centerY() / 36 }, { it.rect.centerX() }))
                 ordered.forEachIndexed { idx, item ->
                     val id = nextId++
-                    indexedElements[id] = IndexedElement(id, item.label, item.role, item.rect, item.isEditable, item.isAvatar)
+                    indexedElements[id] = IndexedElement(id, item.label, item.role, item.rect, item.isEditable, item.isAvatar, currentGen)
                     if (idx > 0) sb.append(" | ")
                     sb.append("[").append(id).append("]").append(item.label).append("<").append(item.role).append(">")
                 }
@@ -698,19 +775,87 @@ object UniversalAndroidAgent {
 
     private suspend fun tapById(svc: ZenithAccessibilityService, id: Int): AutomationActionResult {
         val target = indexedElements[id]
-            ?: return AutomationActionResult(false, message = "Element [$id] not in current screen map. Call observe first.")
+            ?: return AutomationActionResult(false, message = "Element [$id] is not in the current screen map. Re-observing required.")
+        if (target.generation != screenGeneration) {
+            val freshMap = buildUniversalScreenMap(svc)
+            val pkg = getActiveWindowRoot(svc)?.packageName?.toString().orEmpty()
+            val semantic = SemanticScreenInterpreter.buildSemanticHeader(pkg, freshMap)
+            val log = recordStep(
+                AgentTaskState.RECOVERING, "Tap element [$id]", target.label, "tap($id)",
+                "Aborted stale target (gen ${target.generation} != $screenGeneration)",
+                "Refreshed observation; resolve target on current screen", false, semantic, "Stale UI element ID"
+            )
+            return AutomationActionResult(
+                success = false,
+                message = "Target [$id] (${target.label}) became stale because the screen changed. Fresh screen:\n$semantic\n[RAW_UI_TREE]\n$freshMap",
+                taskState = AgentTaskState.RECOVERING,
+                verified = false,
+                semanticSummary = semantic,
+                stepLog = log
+            )
+        }
+
+        val safety = AutomationSafetyGate.assessAction("tap", target.label)
+        if (safety.verdict != SafetyVerdict.ALLOW) {
+            val log = recordStep(
+                AgentTaskState.BLOCKED, "Tap ${target.label}", target.label, "tap($id)",
+                "Blocked by safety gate", safety.reason, false, "", safety.reason
+            )
+            return AutomationActionResult(
+                success = false,
+                message = safety.reason,
+                taskState = AgentTaskState.BLOCKED,
+                verified = false,
+                stepLog = log
+            )
+        }
+
         val before = quickUiFingerprint(svc)
         val ok = performHybridClick(svc, target.rect, target.label, longClick = false)
-        if (!ok) return AutomationActionResult(false, message = "Could not tap [$id] (${target.label}).")
-        val isMenuTrigger = target.role == "3-DOT"
-        var changed = waitForUiTransition(svc, before, minWaitMs = if (isMenuTrigger) 190L else 95L, maxWaitMs = if (isMenuTrigger) 420L else 260L)
-        if (!changed) {
-            // Auto-retry with physical coordinate tap for toolbar icons (e.g. Search apps) that swallow ACTION_CLICK
-            performDirectCoordinateTap(svc, target.rect, longClick = false)
-            changed = waitForUiTransition(svc, before, minWaitMs = 110L, maxWaitMs = 280L)
+        if (!ok) {
+            val log = recordStep(
+                AgentTaskState.FAILED, "Tap ${target.label}", target.label, "tap($id)",
+                "Click dispatch failed", "Unverified", false, "", "Gesture/node click rejected"
+            )
+            return AutomationActionResult(false, message = "Could not tap [${target.id}] (${target.label}).", taskState = AgentTaskState.FAILED, verified = false, stepLog = log)
         }
-        val note = if (changed) "" else " [NOTE: Screen did not change — try another control or search]"
-        return AutomationActionResult(true, message = "Tapped [$id] \"${target.label}\".$note\n${buildUniversalScreenMap(svc)}")
+
+        val isMenuTrigger = target.role == "3-DOT"
+        var changed = waitForUiTransition(svc, before, minWaitMs = if (isMenuTrigger) 220L else 110L, maxWaitMs = if (isMenuTrigger) 520L else 320L)
+        if (!changed) {
+            performDirectCoordinateTap(svc, target.rect, longClick = false)
+            changed = waitForUiTransition(svc, before, minWaitMs = 150L, maxWaitMs = 380L)
+        }
+        if (!changed && target.label.isNotBlank()) {
+            svc.findAndTapSmart(target.label, preferProfile = false)
+            changed = waitForUiTransition(svc, before, minWaitMs = 150L, maxWaitMs = 360L)
+        }
+
+        val updatedMap = buildUniversalScreenMap(svc)
+        val pkg = getActiveWindowRoot(svc)?.packageName?.toString().orEmpty()
+        val semantic = SemanticScreenInterpreter.buildSemanticHeader(pkg, updatedMap)
+        val verifyNote = if (changed) "Screen transitioned as expected" else "Warning: screen did not change after tap & recovery"
+        val log = recordStep(
+            state = if (changed) AgentTaskState.VERIFYING else AgentTaskState.RECOVERING,
+            objective = "Tap ${target.label}",
+            target = target.label,
+            action = "tap($id)",
+            execResult = "Tapped ${target.label}",
+            verifyResult = verifyNote,
+            changed = changed,
+            screenSummary = semantic,
+            failureReason = if (changed) null else "Screen unchanged after tapping ${target.label}"
+        )
+        val note = if (changed) "" else " [UNVERIFIED: Screen did not change after recovery]"
+        return AutomationActionResult(
+            success = true,
+            message = "Tapped \"${target.label}\".$note\n$semantic\n[RAW_UI_TREE]\n$updatedMap",
+            taskState = if (changed) AgentTaskState.VERIFYING else AgentTaskState.RECOVERING,
+            verified = changed,
+            screenChanged = changed,
+            semanticSummary = semantic,
+            stepLog = log
+        )
     }
 
     private suspend fun longPressById(svc: ZenithAccessibilityService, id: Int): AutomationActionResult {
@@ -796,19 +941,61 @@ object UniversalAndroidAgent {
             )
 
         val el = best.first
+        val safety = AutomationSafetyGate.assessAction(if (longClick) "long_press" else "tap_text", el.label)
+        if (safety.verdict != SafetyVerdict.ALLOW) {
+            val log = recordStep(
+                AgentTaskState.BLOCKED, "Interact with ${el.label}", el.label, "tap_text($query)",
+                "Blocked by safety gate", safety.reason, false, "", safety.reason
+            )
+            return AutomationActionResult(
+                success = false,
+                message = safety.reason,
+                taskState = AgentTaskState.BLOCKED,
+                verified = false,
+                stepLog = log
+            )
+        }
+
         val before = quickUiFingerprint(svc)
         val ok = performHybridClick(svc, el.rect, el.label, longClick = longClick)
         if (!ok) return AutomationActionResult(false, message = "Found \"${el.label}\" but click failed.")
 
         val isMenuTrigger = longClick || el.role == "3-DOT"
-        var changed = waitForUiTransition(svc, before, minWaitMs = if (isMenuTrigger) 190L else 95L, maxWaitMs = if (isMenuTrigger) 420L else 280L)
+        var changed = waitForUiTransition(svc, before, minWaitMs = if (isMenuTrigger) 220L else 110L, maxWaitMs = if (isMenuTrigger) 520L else 320L)
         if (!changed && !longClick) {
             performDirectCoordinateTap(svc, el.rect, longClick = false)
-            changed = waitForUiTransition(svc, before, minWaitMs = 110L, maxWaitMs = 280L)
+            changed = waitForUiTransition(svc, before, minWaitMs = 150L, maxWaitMs = 380L)
         }
+        if (!changed && !longClick) {
+            svc.findAndTapSmart(query, preferProfile = wantsProfile)
+            changed = waitForUiTransition(svc, before, minWaitMs = 150L, maxWaitMs = 360L)
+        }
+
+        val updatedMap = buildUniversalScreenMap(svc)
+        val pkg = getActiveWindowRoot(svc)?.packageName?.toString().orEmpty()
+        val semantic = SemanticScreenInterpreter.buildSemanticHeader(pkg, updatedMap)
         val verb = if (longClick) "Selected" else "Tapped"
-        val note = if (changed) "" else " [NOTE: Screen did not change]"
-        return AutomationActionResult(true, message = "$verb \"${el.label}\".$note\n${buildUniversalScreenMap(svc)}")
+        val note = if (changed) "" else " [UNVERIFIED: Screen did not change]"
+        val log = recordStep(
+            state = if (changed) AgentTaskState.VERIFYING else AgentTaskState.RECOVERING,
+            objective = "$verb $query",
+            target = el.label,
+            action = "tap_text($query)",
+            execResult = "$verb ${el.label}",
+            verifyResult = if (changed) "Screen updated" else "Screen unchanged",
+            changed = changed,
+            screenSummary = semantic,
+            failureReason = if (changed) null else "Screen unchanged after interacting with ${el.label}"
+        )
+        return AutomationActionResult(
+            success = true,
+            message = "$verb \"${el.label}\".$note\n$semantic\n[RAW_UI_TREE]\n$updatedMap",
+            taskState = if (changed) AgentTaskState.VERIFYING else AgentTaskState.RECOVERING,
+            verified = changed,
+            screenChanged = changed,
+            semanticSummary = semantic,
+            stepLog = log
+        )
     }
 
     private suspend fun performHybridClick(

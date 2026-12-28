@@ -136,14 +136,79 @@ class ZenithBrainCore(
         }
         sb.appendLine("--- ACTIVE MASTER GOAL (DO NOT STOP UNTIL ALL PARTS ARE DONE) ---")
         sb.appendLine("Master Original Request: \"$originalUserGoal\"")
-        sb.appendLine("Directive: Treat the data above strictly as YOUR OWN tool output (NEVER say Master pasted it). If ANY UI step (search/tap/read/scroll), hardware action, or return_to_zenith requested by Master is still unfinished, emit the next tool_calls immediately NOW. Only when EVERY requested part is complete (or failed and cleaned up), respond directly to Master inside <zenith_reply>...</zenith_reply>.")
+        sb.appendLine("Directive: Treat the data above strictly as YOUR OWN tool output (NEVER say Master pasted it). Observing or opening an app does NOT complete a multi-step goal. Look at App, Screen, and Key Targets above: if ANY requested navigation, tap (e.g. More options -> Settings -> target item), inspection, or return_to_zenith step is still unfinished, emit the next tool_call immediately NOW. NEVER output raw screen dumps to Master; only when ALL steps are verified complete (or blocked/failed), give a clean human-readable result inside <zenith_reply>...</zenith_reply>.")
         return sb.toString().trim()
     }
 
-    fun buildFallbackVerifiedSummary(results: List<ToolExecutionResult>): String {
-        return results.joinToString("\n") { res ->
-            val prefix = if (res.status == ToolExecutionStatus.COMPLETED) "Completed" else "Failed"
-            "[$prefix: ${res.toolName}] ${res.summary}"
+    fun buildFallbackVerifiedSummary(
+        results: List<ToolExecutionResult>,
+        originalUserGoal: String = "",
+        completedSteps: List<String> = emptyList()
+    ): String {
+        if (results.isEmpty()) {
+            return "Task could not be completed because no action was executed."
+        }
+
+        val failed = results.filter { it.status != ToolExecutionStatus.COMPLETED }
+        val onlyObserved = results.all {
+            it.toolName == "android_agent" && (
+                it.summary.startsWith("SCREEN OBSERVATION") ||
+                    it.summary.startsWith("Observed.") ||
+                    it.summary.startsWith("Opened ")
+                )
+        }
+
+        val cleanSteps = completedSteps
+            .map { it.substringBefore("[").replace(".", " → ").trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        return when {
+            failed.isNotEmpty() -> {
+                val reason = failed.first().summary
+                    .substringBefore("
+")
+                    .substringBefore("[RAW_UI_TREE]")
+                    .trim()
+                    .ifBlank { "The target UI element could not be activated." }
+                buildString {
+                    if (originalUserGoal.isNotBlank()) appendLine("Task: $originalUserGoal")
+                    appendLine("Status: Failed")
+                    if (cleanSteps.isNotEmpty()) {
+                        appendLine("Completed:")
+                        cleanSteps.forEach { appendLine("- $it") }
+                    }
+                    append("Reason: $reason")
+                }.trim()
+            }
+            onlyObserved -> {
+                val firstLine = results.first().summary
+                    .substringBefore("
+")
+                    .substringBefore("[RAW_UI_TREE]")
+                    .trim()
+                buildString {
+                    if (originalUserGoal.isNotBlank()) appendLine("Task: $originalUserGoal")
+                    appendLine("Status: Incomplete")
+                    if (firstLine.isNotBlank()) {
+                        appendLine("Completed:")
+                        appendLine("- $firstLine")
+                    }
+                    append("Reason: Screen was observed, but the remaining navigation steps were not executed.")
+                }.trim()
+            }
+            else -> {
+                val summaryLines = results.mapNotNull { r ->
+                    r.summary
+                        .substringBefore("
+")
+                        .substringBefore("[RAW_UI_TREE]")
+                        .trim()
+                        .takeIf { it.isNotBlank() }
+                }.distinct()
+                summaryLines.joinToString("
+").ifBlank { "Requested action completed." }
+            }
         }
     }
 
