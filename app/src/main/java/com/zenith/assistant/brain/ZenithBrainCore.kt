@@ -166,8 +166,7 @@ class ZenithBrainCore(
         return when {
             failed.isNotEmpty() -> {
                 val reason = failed.first().summary
-                    .substringBefore("
-")
+                    .substringBefore("\n")
                     .substringBefore("[RAW_UI_TREE]")
                     .trim()
                     .ifBlank { "The target UI element could not be activated." }
@@ -183,8 +182,7 @@ class ZenithBrainCore(
             }
             onlyObserved -> {
                 val firstLine = results.first().summary
-                    .substringBefore("
-")
+                    .substringBefore("\n")
                     .substringBefore("[RAW_UI_TREE]")
                     .trim()
                 buildString {
@@ -200,8 +198,7 @@ class ZenithBrainCore(
             else -> {
                 val summaryLines = results.mapNotNull { r ->
                     r.summary
-                        .substringBefore("
-")
+                        .substringBefore("\n")
                         .substringBefore("[RAW_UI_TREE]")
                         .trim()
                         .takeIf { it.isNotBlank() }

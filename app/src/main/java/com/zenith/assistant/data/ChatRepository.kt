@@ -321,11 +321,9 @@ class ChatRepository(
                 if (idx < workingConversation.size - 1 && (m.content.contains("[RAW_UI_TREE]") || m.content.contains("ACTIVE APP:"))) {
                     val trimmedTree = m.content.substringBefore("[RAW_UI_TREE]").trim()
                     val compacted = if (trimmedTree.contains("ACTIVE APP:")) {
-                        trimmedTree.substringBefore("ACTIVE APP:").trim() + "
-[older UI tree trimmed]"
+                        trimmedTree.substringBefore("ACTIVE APP:").trim() + "\n[older UI tree trimmed]"
                     } else {
-                        trimmedTree + "
-[older UI tree trimmed]"
+                        trimmedTree + "\n[older UI tree trimmed]"
                     }
                     workingConversation[idx] = m.copy(content = compacted)
                 }
