@@ -93,6 +93,7 @@ class ZenithWakeWordService : Service() {
                 if (!isStopping && _isRunning.value) {
                     state = AgentState.WAKE_WORD
                     _liveVisualState.value = "IDLE"
+        _liveAudioLevel.value = 0f
                     scheduleRestart(700L)
                 }
                 return START_STICKY
@@ -115,6 +116,7 @@ class ZenithWakeWordService : Service() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             _isRunning.value = false
         _liveVisualState.value = "IDLE"
+        _liveAudioLevel.value = 0f
             stopSelf()
             return START_NOT_STICKY
         }
@@ -137,6 +139,7 @@ class ZenithWakeWordService : Service() {
         } catch (_: Exception) {
             _isRunning.value = false
         _liveVisualState.value = "IDLE"
+        _liveAudioLevel.value = 0f
             stopSelf()
             return START_NOT_STICKY
         }
@@ -149,6 +152,15 @@ class ZenithWakeWordService : Service() {
 
     private fun startListening(forCommand: Boolean) {
         if (isStopping || isPausedForActiveMic) return
+                    _liveAudioLevel.value = 0f
+                    val isHardError = error == SpeechRecognizer.ERROR_AUDIO ||
+                        error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_SERVER ||
+                        error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                    if (forCommand && isHardError) {
+                        _liveVisualState.value = "ERROR"
+                    }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             stopSelf()
             return
@@ -168,9 +180,16 @@ class ZenithWakeWordService : Service() {
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (forCommand && !isStopping && !isPausedForActiveMic) {
+                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                        _liveAudioLevel.value = normalized
+                    } else if (_liveAudioLevel.value != 0f) {
+                        _liveAudioLevel.value = 0f
+                    }
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
+                override fun onEndOfSpeech() { _liveAudioLevel.value = 0f }
 
                 override fun onError(error: Int) {
                     if (isStopping || isPausedForActiveMic) return
@@ -566,6 +585,7 @@ class ZenithWakeWordService : Service() {
         serviceScope.cancel()
         _isRunning.value = false
         _liveVisualState.value = "IDLE"
+        _liveAudioLevel.value = 0f
         super.onDestroy()
     }
 
@@ -601,6 +621,9 @@ class ZenithWakeWordService : Service() {
 
         private val _liveVisualState = MutableStateFlow("IDLE")
         val liveVisualState: StateFlow<String> = _liveVisualState.asStateFlow()
+
+        private val _liveAudioLevel = MutableStateFlow(0f)
+        val liveAudioLevel: StateFlow<Float> = _liveAudioLevel.asStateFlow()
 
         @Volatile
         private var isPausedForActiveMic = false

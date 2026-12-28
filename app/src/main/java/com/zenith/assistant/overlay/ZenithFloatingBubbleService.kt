@@ -41,7 +41,7 @@ import kotlin.math.hypot
 class ZenithFloatingBubbleService : Service() {
 
     private lateinit var windowManager: WindowManager
-    private lateinit var orbView: GalaxyOrbView
+    private lateinit var orbView: MorphicOrbView
     private lateinit var orbParams: WindowManager.LayoutParams
 
     private var closeView: CloseDropTargetView? = null
@@ -104,7 +104,7 @@ class ZenithFloatingBubbleService : Service() {
             y = (screenHeight * 0.34f).toInt()
         }
 
-        orbView = GalaxyOrbView(this)
+        orbView = MorphicOrbView(this)
         setupTouchListener(orbSizePx)
         runCatching { windowManager.addView(orbView, orbParams) }
 
@@ -138,7 +138,7 @@ class ZenithFloatingBubbleService : Service() {
         val vPad = (10 * density).toInt()
 
         hudTagView = TextView(this).apply {
-            setTextColor(Color.parseColor("#00F5FF"))
+            setTextColor(Color.parseColor("#258BEB"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
@@ -146,7 +146,7 @@ class ZenithFloatingBubbleService : Service() {
         }
 
         hudPillView = TextView(this).apply {
-            setTextColor(Color.parseColor("#F1F6FF"))
+            setTextColor(Color.parseColor("#142B59"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             minLines = 1
             maxLines = 2
@@ -158,11 +158,11 @@ class ZenithFloatingBubbleService : Service() {
             setPadding(hPad, vPad, hPad, vPad)
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#EE0A1124"), Color.parseColor("#EE141838"))
+                intArrayOf(Color.parseColor("#F4F3F6FF"), Color.parseColor("#F4E7EFFF"))
             ).apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 20 * density
-                setStroke((1.5f * density).toInt(), Color.parseColor("#B300F5FF"))
+                setStroke((1.5f * density).toInt(), Color.parseColor("#CCFFFFFF"))
             }
             addView(hudTagView)
             addView(hudPillView)
@@ -178,6 +178,12 @@ class ZenithFloatingBubbleService : Service() {
         scope.launch {
             ZenithWakeWordService.liveVisualState.collect { st ->
                 orbView.setVisualState(st)
+            }
+        }
+
+        scope.launch {
+            ZenithWakeWordService.liveAudioLevel.collect { lvl ->
+                orbView.setAudioLevel(lvl)
             }
         }
     }
@@ -307,7 +313,7 @@ class ZenithFloatingBubbleService : Service() {
             cleanTag.contains("LISTEN") -> Color.parseColor("#00F5D4")
             cleanTag.contains("THINK") || cleanTag.contains("SEARCH") || cleanTag.contains("WORK") -> Color.parseColor("#C77DFF")
             cleanTag.contains("SPEAK") || cleanTag.contains("REPLY") -> Color.parseColor("#FF6B9D")
-            else -> Color.parseColor("#00F5FF")
+            else -> Color.parseColor("#258BEB")
         }
         tagTv.setTextColor(badgeColor)
         tagTv.text = "✦  $cleanTag"

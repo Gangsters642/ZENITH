@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.zenith.assistant.data.ProviderRepository
 import com.zenith.assistant.data.SettingsRepository
 import com.zenith.assistant.domain.model.AppSettings
+import com.zenith.assistant.domain.model.ProviderIdentityResolver
 import com.zenith.assistant.domain.model.ProviderProtocol
 import com.zenith.assistant.domain.model.VoiceOrbState
 import com.zenith.assistant.memory.MemoryManager
@@ -25,7 +26,7 @@ data class HomeUiState(
 )
 
 class HomeViewModel(
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     private val providerRepository: ProviderRepository,
     memoryManager: MemoryManager,
     private val ttsManager: TextToSpeechManager
@@ -46,11 +47,7 @@ class HomeViewModel(
             ?: enabled.firstOrNull { it.isDefault }
             ?: enabled.firstOrNull()
 
-        val statusLabel = when {
-            active == null -> "No Provider Enabled"
-            active.providerType.protocol == ProviderProtocol.MOCK_OFFLINE -> "Offline • Mock Mode"
-            else -> "${active.displayName} • ${active.modelName.ifBlank { "No Model" }}"
-        }
+        val statusLabel = ProviderIdentityResolver.formatStatusLabel(active)
 
         HomeUiState(
             greeting = computeGreeting(),
@@ -64,6 +61,12 @@ class HomeViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = HomeUiState(greeting = computeGreeting())
     )
+
+    fun setFloatingBubbleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateSettings { it.copy(floatingBubbleEnabled = enabled) }
+        }
+    }
 
     fun speakQuickTest() {
         val current = uiState.value.settings

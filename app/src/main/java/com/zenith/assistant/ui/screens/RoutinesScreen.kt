@@ -68,7 +68,8 @@ private val Phase5Green = Color(0xFF22B887)
 @Composable
 fun RoutinesScreen(
     viewModel: RoutinesViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onOpenVoiceSettings: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val primary = MaterialTheme.colorScheme.primary
@@ -223,133 +224,17 @@ fun RoutinesScreen(
             }
 
 
-            // Floating Galaxy Orb Bubble Toggle
-            val bubbleRunning by ZenithFloatingBubbleService.isRunning.collectAsStateWithLifecycle()
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Floating Galaxy Bubble", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = if (bubbleRunning) "ACTIVE • Drag anywhere, drag to bottom X to close, tap to speak."
-                            else "OFF • Shows animated galaxy orb over all apps for 1-tap voice control.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (bubbleRunning) Phase5Green else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = bubbleRunning,
-                        onCheckedChange = { enable ->
-                            if (enable) {
-                                if (!Settings.canDrawOverlays(context)) {
-                                    val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    context.startActivity(i)
-                                } else {
-                                    ZenithFloatingBubbleService.start(context)
-                                    viewModel.setFloatingBubblePref(true)
-                                }
-                            } else {
-                                ZenithFloatingBubbleService.stop(context)
-                                viewModel.setFloatingBubblePref(false)
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Continuous Voice Loop Toggle
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Continuous Voice Mode", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Keep Voice mode ready for follow-up commands without tapping mic each time.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    Switch(
-                        checked = state.continuousVoiceMode,
-                        onCheckedChange = viewModel::toggleContinuousVoice
-                    )
-                }
-            }
-
-
-            // ElevenLabs Realistic Voice Configuration
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                var apiKeyInput by remember(state.elevenLabsApiKey) { mutableStateOf(state.elevenLabsApiKey) }
-                var voiceIdInput by remember(state.elevenLabsVoiceId) { mutableStateOf(state.elevenLabsVoiceId) }
-                var modelInput by remember(state.elevenLabsModelId) { mutableStateOf(state.elevenLabsModelId) }
-                var enabledInput by remember(state.elevenLabsEnabled) { mutableStateOf(state.elevenLabsEnabled) }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("ElevenLabs Voice Engine", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = if (enabledInput && apiKeyInput.isNotBlank() && voiceIdInput.isNotBlank())
-                                "ACTIVE • Speaking with your ElevenLabs Voice ID."
-                            else
-                                "Enter your ElevenLabs API Key & Voice ID for realistic voice replies.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (enabledInput && apiKeyInput.isNotBlank() && voiceIdInput.isNotBlank()) Phase5Green else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = enabledInput,
-                        onCheckedChange = { checked ->
-                            enabledInput = checked
-                            viewModel.saveElevenLabsConfig(checked, apiKeyInput, voiceIdInput, modelInput)
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = { Text("ElevenLabs API Key") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+            // Voice, ElevenLabs & Morphic Orb live exclusively in Settings -> Voice & Assistant
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenVoiceSettings
+            ) {
+                Text("Voice & Morphic Floating Assistant", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Manage ElevenLabs, Continuous Voice & Floating Orb in Settings → Voice & Assistant.",
+                    style = MaterialTheme.typography.bodyMedium
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = voiceIdInput,
-                    onValueChange = { voiceIdInput = it },
-                    label = { Text("ElevenLabs Voice ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = modelInput,
-                    onValueChange = { modelInput = it },
-                    label = { Text("Model ID (default: eleven_multilingual_v2)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { viewModel.saveElevenLabsConfig(true, apiKeyInput, voiceIdInput, modelInput) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Save & Enable") }
-                    OutlinedButton(
-                        onClick = { viewModel.testElevenLabsVoice(apiKeyInput, voiceIdInput, modelInput) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Test Voice") }
-                }
             }
 
             Text("SCHEDULED ROUTINES (${state.routines.size})", style = MaterialTheme.typography.labelMedium, color = primary)

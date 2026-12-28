@@ -77,11 +77,11 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
             val vm: HomeViewModel = viewModel(factory = factory)
             HomeScreen(
                 viewModel = vm,
-                onOpenChat = { navController.navigate(ZenithRoutes.CHAT) },
-                onOpenVoice = { navController.navigate(ZenithRoutes.VOICE) },
-                onOpenMemoryVault = { navController.navigate(ZenithRoutes.MEMORY) },
-                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) },
-                onOpenSettings = { navController.navigate(ZenithRoutes.SETTINGS) }
+                onOpenChat = { navController.navigate(ZenithRoutes.CHAT) { launchSingleTop = true } },
+                onOpenVoice = { navController.navigate(ZenithRoutes.VOICE) { launchSingleTop = true } },
+                onOpenMemoryVault = { navController.navigate(ZenithRoutes.MEMORY) { launchSingleTop = true } },
+                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) { launchSingleTop = true } },
+                onOpenSettings = { navController.navigate(ZenithRoutes.SETTINGS) { launchSingleTop = true } }
             )
         }
 
@@ -114,9 +114,10 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
             SettingsScreen(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
-                onOpenUpdates = { navController.navigate(ZenithRoutes.UPDATES) },
-                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) },
-                onOpenRoutines = { navController.navigate(ZenithRoutes.ROUTINES) }
+                onOpenUpdates = { navController.navigate(ZenithRoutes.UPDATES) { launchSingleTop = true } },
+                onOpenAutomation = { navController.navigate(ZenithRoutes.AUTOMATION) { launchSingleTop = true } },
+                onOpenRoutines = { navController.navigate(ZenithRoutes.ROUTINES) { launchSingleTop = true } },
+                onOpenMemoryVault = { navController.navigate(ZenithRoutes.MEMORY) { launchSingleTop = true } }
             )
         }
 
@@ -140,7 +141,10 @@ fun ZenithNavGraph(factory: ZenithViewModelFactory) {
             val vm: RoutinesViewModel = viewModel(factory = factory)
             RoutinesScreen(
                 viewModel = vm,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                onOpenVoiceSettings = {
+                    navController.navigate(ZenithRoutes.SETTINGS) { launchSingleTop = true }
+                }
             )
         }
     }

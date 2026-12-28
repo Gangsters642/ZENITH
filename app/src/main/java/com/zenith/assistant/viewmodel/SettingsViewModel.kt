@@ -322,6 +322,10 @@ class SettingsViewModel(
     fun setVoiceLanguage(language: VoiceLanguage) = updateSettings { it.copy(voiceLanguage = language) }
     fun setTtsSpeechRate(rate: Float) = updateSettings { it.copy(ttsSpeechRate = rate) }
     fun setThemeStyle(style: ZenithThemeStyle) = updateSettings { it.copy(themeStyle = style) }
+    fun setFloatingBubbleEnabled(enabled: Boolean) = updateSettings { it.copy(floatingBubbleEnabled = enabled) }
+    fun setWakeWordEnabled(enabled: Boolean) = updateSettings { it.copy(wakeWordEnabled = enabled) }
+    fun setContinuousVoiceMode(enabled: Boolean) = updateSettings { it.copy(continuousVoiceMode = enabled) }
+    fun setAutomationEnabled(enabled: Boolean) = updateSettings { it.copy(automationEnabled = enabled) }
 
     fun testTtsVoice() {
         val current = uiState.value.settings
