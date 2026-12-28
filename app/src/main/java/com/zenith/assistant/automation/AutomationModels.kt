@@ -1,13 +1,45 @@
 package com.zenith.assistant.automation
 
-enum class GlobalActionType {
-    BACK,
-    HOME,
-    RECENTS,
-    NOTIFICATIONS,
-    QUICK_SETTINGS,
-    LOCK_SCREEN
+data class InstalledAppInfo(
+    val appName: String,
+    val packageName: String
+)
+
+data class ActiveNotificationItem(
+    val key: String,
+    val packageName: String,
+    val title: String,
+    val text: String,
+    val postTime: Long
+)
+
+data class AutomationPermissionStatus(
+    val automationMasterEnabled: Boolean,
+    val accessibilityServiceRunning: Boolean,
+    val notificationListenerRunning: Boolean,
+    val canInstallPackages: Boolean
+)
+
+enum class GlobalActionType(val label: String) {
+    HOME("Home"),
+    BACK("Back"),
+    RECENTS("Recent Apps"),
+    NOTIFICATIONS("Notifications Shade"),
+    QUICK_SETTINGS("Quick Settings"),
+    LOCK_SCREEN("Lock Screen")
 }
+
+data class AutomationActionResult(
+    val success: Boolean,
+    val requiresPermission: Boolean = false,
+    val message: String,
+    val details: String = "",
+    val taskState: AgentTaskState = if (success) AgentTaskState.EXECUTING else AgentTaskState.FAILED,
+    val verified: Boolean = success,
+    val screenChanged: Boolean = false,
+    val semanticSummary: String = "",
+    val stepLog: AgentStepLog? = null
+)
 
 enum class AgentTaskState {
     RECEIVED,
@@ -45,17 +77,6 @@ data class AgentStepLog(
     val newScreenSummary: String,
     val failureReason: String? = null,
     val timestampMs: Long = System.currentTimeMillis()
-)
-
-data class AutomationActionResult(
-    val success: Boolean,
-    val requiresPermission: Boolean = false,
-    val message: String,
-    val taskState: AgentTaskState = if (success) AgentTaskState.EXECUTING else AgentTaskState.FAILED,
-    val verified: Boolean = success,
-    val screenChanged: Boolean = false,
-    val semanticSummary: String = "",
-    val stepLog: AgentStepLog? = null
 )
 
 /**
