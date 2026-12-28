@@ -152,15 +152,6 @@ class ZenithWakeWordService : Service() {
 
     private fun startListening(forCommand: Boolean) {
         if (isStopping || isPausedForActiveMic) return
-                    _liveAudioLevel.value = 0f
-                    val isHardError = error == SpeechRecognizer.ERROR_AUDIO ||
-                        error == SpeechRecognizer.ERROR_NETWORK ||
-                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                        error == SpeechRecognizer.ERROR_SERVER ||
-                        error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
-                    if (forCommand && isHardError) {
-                        _liveVisualState.value = "ERROR"
-                    }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             stopSelf()
             return
@@ -193,6 +184,15 @@ class ZenithWakeWordService : Service() {
 
                 override fun onError(error: Int) {
                     if (isStopping || isPausedForActiveMic) return
+                    _liveAudioLevel.value = 0f
+                    val isHardError = error == SpeechRecognizer.ERROR_AUDIO ||
+                        error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_SERVER ||
+                        error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                    if (forCommand && isHardError) {
+                        _liveVisualState.value = "ERROR"
+                    }
                     if (forCommand) {
                         if (pendingSpeechBuffer.isNotBlank()) {
                             val flush = pendingSpeechBuffer.trim()
