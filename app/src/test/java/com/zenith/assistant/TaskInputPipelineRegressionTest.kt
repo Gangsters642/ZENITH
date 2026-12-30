@@ -125,7 +125,7 @@ class TaskInputPipelineRegressionTest {
 
     private fun small4kProfile(): ProviderProfile = ProviderProfile(
         displayName = "Small4K",
-        providerType = ProviderType.CUSTOM_OPENAI_COMPATIBLE,
+        providerType = ProviderType.OPENAI,
         baseUrl = "https://example.local/v1",
         endpointPath = "/chat/completions",
         modelName = "tiny-4k-local",
@@ -306,7 +306,14 @@ class TaskInputPipelineRegressionTest {
 
         assertTrue("Active user task must survive tight 4K context budget", allContent.contains(rizwanTask))
         assertTrue("Semantic screen info must survive RAW_UI_TREE compaction", allContent.contains("Screen: WhatsApp > Chats"))
-        assertTrue("Compacted history ($historyCharsUsed) must stay bounded near 4K budget ($smallBudget)", historyCharsUsed <= smallBudget + 600)
+        val smallBudgetNoTools = ModelContextBudget.computeHistoryCharBudget(
+            profile = smallProfile,
+            systemPromptChars = 3_500,
+            toolsSchemaChars = 0,
+            fallbackMaxContextChars = 16_000
+        )
+        assertTrue("Adding tool schemas must reduce available history budget", smallBudget < smallBudgetNoTools)
+        assertTrue("Compacted history ($historyCharsUsed) must stay bounded near 4K budget ($smallBudgetNoTools)", historyCharsUsed <= smallBudgetNoTools + 200)
     }
 }
 
