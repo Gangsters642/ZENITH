@@ -22,7 +22,8 @@ data class AIRequest(
     val settings: AppSettings,
     val memoryContext: List<MemoryItem> = emptyList(),
     val preparedSystemPrompt: String? = null,
-    val availableTools: List<AIToolSpec> = emptyList()
+    val availableTools: List<AIToolSpec> = emptyList(),
+    val activeUserTask: String? = null
 )
 
 data class AIResponse(

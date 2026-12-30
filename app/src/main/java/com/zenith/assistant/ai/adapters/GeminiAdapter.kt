@@ -56,7 +56,7 @@ class GeminiAdapter(
             )
         }
 
-        val messages = contextBuilder.buildMessages(request)
+        val messages = contextBuilder.buildMessages(request, profile)
         val payload = buildGeminiPayload(profile, messages)
 
         val reqBuilder = Request.Builder()

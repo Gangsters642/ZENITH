@@ -49,7 +49,7 @@ class AnthropicAdapter(
             )
         }
 
-        val messages = contextBuilder.buildMessages(request)
+        val messages = contextBuilder.buildMessages(request, profile)
         val payload = buildAnthropicPayload(profile, messages)
 
         val reqBuilder = Request.Builder()

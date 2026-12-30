@@ -59,7 +59,7 @@ class OpenAICompatibleAdapter(
             )
         }
 
-        val messages = contextBuilder.buildMessages(request)
+        val messages = contextBuilder.buildMessages(request, profile)
         val payloadWithTools = buildChatPayload(profile, messages, request.availableTools)
 
         val firstAttempt = executePost(endpoint, profile, apiKey, payloadWithTools)

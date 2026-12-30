@@ -208,7 +208,8 @@ class ChatRepository(
             settings = effectiveSettings,
             memoryContext = preparedBrain.retrievedMemories,
             preparedSystemPrompt = preparedBrain.systemPrompt,
-            availableTools = registeredToolSpecs
+            availableTools = registeredToolSpecs,
+            activeUserTask = cleaned
         )
 
         val firstResult = try {
@@ -246,16 +247,27 @@ class ChatRepository(
             if (toolCalls.isEmpty()) {
                 if ((BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) || (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))) && cotSelfHealCount < 2 && round < 10) {
                     cotSelfHealCount++
+                    compactRawUiTreesInPlace(workingConversation, keepLatestIndex = workingConversation.lastIndex)
                     if (workingConversation.lastOrNull()?.sender == MessageSender.USER) {
                         workingConversation.add(ChatMessage(conversationId = convId, content = "[Incomplete turn: no tool_calls and no <zenith_reply> emitted]", sender = MessageSender.AI))
                     }
-                    workingConversation.add(ChatMessage(conversationId = convId, content = "[PROTOCOL]: If any required action (including return_to_zenith on failure or close_bar) is still pending, emit tool_calls directly NOW. Otherwise wrap ONLY your concise Master-facing reply in <zenith_reply>...</zenith_reply>.", sender = MessageSender.USER))
+                    val ledgerSnapshot = if (completedStepsLog.isNotEmpty()) {
+                        "\nExecuted Steps & Verification Ledger:\n" + completedStepsLog.joinToString("\n") { "- $it" }
+                    } else ""
+                    workingConversation.add(
+                        ChatMessage(
+                            conversationId = convId,
+                            content = "[PROTOCOL]: Active User Task: \"$cleaned\"$ledgerSnapshot\nIf any required action (including return_to_zenith on failure or close_bar) is still pending, emit tool_calls directly NOW. Otherwise wrap ONLY your concise Master-facing reply in <zenith_reply>...</zenith_reply>.",
+                            sender = MessageSender.USER
+                        )
+                    )
                     val healRequest = AIRequest(
                         conversation = workingConversation,
                         settings = effectiveSettings,
                         memoryContext = preparedBrain.retrievedMemories,
                         preparedSystemPrompt = preparedBrain.systemPrompt,
-                        availableTools = if (round < 10) registeredToolSpecs else emptyList()
+                        availableTools = if (round < 10) registeredToolSpecs else emptyList(),
+                        activeUserTask = cleaned
                     )
                     val healed = aiProvider.generateReply(healRequest).getOrNull()
                     if (healed != null) {
@@ -290,18 +302,33 @@ class ChatRepository(
             }
 
             executionResults.forEachIndexed { idxRes, r ->
-                val st = if (r.status == ToolExecutionStatus.COMPLETED) "OK" else "FAILED"
+                val isUnverified = r.summary.contains("[UNVERIFIED", ignoreCase = true)
+                val st = when {
+                    r.status != ToolExecutionStatus.COMPLETED -> "FAILED"
+                    isUnverified -> "UNVERIFIED"
+                    else -> "OK"
+                }
                 val callArgs = toolCalls.getOrNull(idxRes)?.args
                 val actionPart = callArgs?.optString("action", "")?.trim().orEmpty()
                 val targetPart = listOf("target", "text", "query", "setting", "value", "key")
                     .firstNotNullOfOrNull { k -> callArgs?.optString(k, "")?.trim()?.takeIf { it.isNotEmpty() } }
                     .orEmpty()
                     .take(44)
+                val outcomeHeadline = r.summary
+                    .substringBefore("[RAW_UI_TREE]")
+                    .substringBefore("ACTIVE APP:")
+                    .lines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .take(2)
+                    .joinToString(" | ")
+                    .take(110)
                 val detail = buildString {
                     append(r.toolName)
                     if (actionPart.isNotEmpty()) append(".").append(actionPart)
                     if (targetPart.isNotEmpty()) append("(\"").append(targetPart).append("\")")
                     append("[").append(st).append("]")
+                    if (outcomeHeadline.isNotBlank()) append(" -> ").append(outcomeHeadline)
                 }
                 completedStepsLog.add(detail)
             }
@@ -316,19 +343,8 @@ class ChatRepository(
                 }
             }
 
-            // Collapse older screen dumps in workingConversation so only the latest screen stays in focus
-            for (idx in workingConversation.indices) {
-                val m = workingConversation[idx]
-                if (idx < workingConversation.size - 1 && (m.content.contains("[RAW_UI_TREE]") || m.content.contains("ACTIVE APP:"))) {
-                    val trimmedTree = m.content.substringBefore("[RAW_UI_TREE]").trim()
-                    val compacted = if (trimmedTree.contains("ACTIVE APP:")) {
-                        trimmedTree.substringBefore("ACTIVE APP:").trim() + "\n[older UI tree trimmed]"
-                    } else {
-                        trimmedTree + "\n[older UI tree trimmed]"
-                    }
-                    workingConversation[idx] = m.copy(content = compacted)
-                }
-            }
+            // Compact ALL prior raw UI trees before appending this round's live screen so only the newest tree stays full
+            compactRawUiTreesInPlace(workingConversation, keepLatestIndex = -1)
 
             val assistantCallSummary = "[TOOL_CALL_DISPATCHED: ${toolCalls.joinToString(", ") { tc -> val a = tc.args.optString("action", "").trim(); val t = tc.args.optString("target", tc.args.optString("text", "")).trim().take(36); listOf(tc.toolName, a, t).filter { it.isNotEmpty() }.joinToString(":") }}]"
             workingConversation.add(ChatMessage(conversationId = convId, content = assistantCallSummary, sender = MessageSender.AI))
@@ -352,11 +368,12 @@ class ChatRepository(
                 preparedBrain
             }
             val followUpRequest = AIRequest(
-                conversation = workingConversation,
+                conversation = workingConversation.toList(),
                 settings = effectiveSettings,
                 memoryContext = refreshedBrain.retrievedMemories,
                 preparedSystemPrompt = refreshedBrain.systemPrompt,
-                availableTools = if (round < 11) registeredToolSpecs else emptyList()
+                availableTools = if (round < 11) registeredToolSpecs else emptyList(),
+                activeUserTask = cleaned
             )
 
             val followUp = try {
@@ -375,7 +392,21 @@ class ChatRepository(
                 break
             }
             if (totalSameSigCount >= 3 || consecutiveRepeatCount >= 2 || consecutiveToolFailures >= 3) {
-                val summaryRequest = followUpRequest.copy(availableTools = emptyList())
+                val breakerConvo = buildFinalSummaryConversation(
+                    convId = convId,
+                    workingConversation = workingConversation,
+                    originalUserGoal = cleaned,
+                    completedStepsLog = completedStepsLog,
+                    latestResults = executionResults
+                )
+                val summaryRequest = AIRequest(
+                    conversation = breakerConvo,
+                    settings = effectiveSettings,
+                    memoryContext = refreshedBrain.retrievedMemories,
+                    preparedSystemPrompt = refreshedBrain.systemPrompt,
+                    availableTools = emptyList(),
+                    activeUserTask = cleaned
+                )
                 val stopFinal = aiProvider.generateReply(summaryRequest).getOrNull()
                 finalRawText = if (stopFinal != null && stopFinal.text.isNotBlank()) {
                     stopFinal.text
@@ -395,17 +426,20 @@ class ChatRepository(
                 BrainOutputSanitizer.isLeakedChainOfThought(finalRawText) ||
                 (round > 0 && !BrainOutputSanitizer.hasProtocolReply(finalRawText))
             if (needsSummaryHeal && lastExecutionResults.isNotEmpty()) {
-                val summaryConvo = workingConversation + ChatMessage(
-                    conversationId = convId,
-                    content = "[FINAL REPORT INSTRUCTION]: Do NOT call any tools. Summarize clearly in plain human-readable language what was completed, what remains incomplete (if anything), and the exact reason. Do NOT output raw UI trees or node IDs.",
-                    sender = MessageSender.USER
+                val summaryConvo = buildFinalSummaryConversation(
+                    convId = convId,
+                    workingConversation = workingConversation,
+                    originalUserGoal = cleaned,
+                    completedStepsLog = completedStepsLog,
+                    latestResults = lastExecutionResults
                 )
                 val summaryReq = AIRequest(
                     conversation = summaryConvo,
                     settings = effectiveSettings,
                     memoryContext = preparedBrain.retrievedMemories,
                     preparedSystemPrompt = preparedBrain.systemPrompt,
-                    availableTools = emptyList()
+                    availableTools = emptyList(),
+                    activeUserTask = cleaned
                 )
                 val postLoopCleanFinal = aiProvider.generateReply(summaryReq).getOrNull()?.text.orEmpty()
                 finalRawText = if (postLoopCleanFinal.isNotBlank()) {
@@ -464,6 +498,85 @@ class ChatRepository(
                 fallbackNotice = fallbackNotice
             )
         )
+    }
+
+    private fun compactRawUiTreesInPlace(
+        messages: MutableList<ChatMessage>,
+        keepLatestIndex: Int
+    ) {
+        for (idx in messages.indices) {
+            if (idx == keepLatestIndex) continue
+            val m = messages[idx]
+            if (m.content.contains("[RAW_UI_TREE]") || m.content.contains("ACTIVE APP:")) {
+                val compacted = com.zenith.assistant.ai.ConversationContextBuilder
+                    .compactMessagePreservingSemantics(m.content, maxChars = 900)
+                messages[idx] = m.copy(content = compacted)
+            }
+        }
+    }
+
+    private fun buildFinalSummaryConversation(
+        convId: String,
+        workingConversation: List<ChatMessage>,
+        originalUserGoal: String,
+        completedStepsLog: List<String>,
+        latestResults: List<ToolExecutionResult>
+    ): List<ChatMessage> {
+        val compactedHistory = workingConversation.mapIndexed { idx, msg ->
+            if (msg.content.contains("[RAW_UI_TREE]") || msg.content.contains("ACTIVE APP:")) {
+                val keepLimit = if (idx == workingConversation.lastIndex) 1_400 else 750
+                msg.copy(
+                    content = com.zenith.assistant.ai.ConversationContextBuilder
+                        .compactMessagePreservingSemantics(msg.content, maxChars = keepLimit)
+                )
+            } else msg
+        }.toMutableList()
+
+        // Ensure strict alternating assistant/user role structure before appending the report prompt
+        if (compactedHistory.lastOrNull()?.sender == MessageSender.USER) {
+            compactedHistory.add(
+                ChatMessage(
+                    conversationId = convId,
+                    content = "[AUTOMATION_LOOP_HANDOFF: Tool execution finished; preparing verified report for Master.]",
+                    sender = MessageSender.AI
+                )
+            )
+        }
+
+        val stepsSection = if (completedStepsLog.isNotEmpty()) {
+            completedStepsLog.joinToString("\n") { "- $it" }
+        } else {
+            "- No verified tool actions completed."
+        }
+        val latestSemanticState = latestResults.mapNotNull { r ->
+            r.summary
+                .substringBefore("[RAW_UI_TREE]")
+                .substringBefore("ACTIVE APP:")
+                .trim()
+                .take(450)
+                .takeIf { it.isNotBlank() }
+        }.joinToString("\n")
+
+        val reportPrompt = buildString {
+            appendLine("[FINAL REPORT INSTRUCTION]: Do NOT call any tools.")
+            appendLine("Original User Task: \"$originalUserGoal\"")
+            appendLine("Executed Steps & Verification Results:")
+            appendLine(stepsSection)
+            if (latestSemanticState.isNotBlank()) {
+                appendLine("Latest Verified Screen/Tool State:")
+                appendLine(latestSemanticState)
+            }
+            append("Summarize clearly in plain human-readable language inside <zenith_reply>...</zenith_reply> what was completed, what failed or remains incomplete, and the exact reason. Do NOT output raw UI trees or node IDs.")
+        }.trim()
+
+        compactedHistory.add(
+            ChatMessage(
+                conversationId = convId,
+                content = reportPrompt,
+                sender = MessageSender.USER
+            )
+        )
+        return compactedHistory
     }
 
     private suspend fun persistAndFail(convId: String, error: Throwable): Result<SendMessageOutcome> {
