@@ -109,6 +109,20 @@ class ZenithAccessibilityService : AccessibilityService() {
      * Excludes long chat paragraphs & video feed descriptions so the AI NEVER starts summarizing
      * Meta AI chats or YouTube feeds uninvited!
      */
+    /**
+     * Phase 1A multi-window snapshot collector (API 26-32 safe lifecycle; retains zero AccessibilityNodeInfo).
+     */
+    fun collectInteractiveWindowSnapshots(): List<RawWindowSnapshot> {
+        val dm = resources.displayMetrics
+        val isRtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        return LocalPerceptionEngine.collectFromService(
+            svc = this,
+            screenW = dm.widthPixels.coerceAtLeast(1),
+            screenH = dm.heightPixels.coerceAtLeast(1),
+            isRtl = isRtl
+        )
+    }
+
     fun seeInteractiveControlsOnly(maxItems: Int = 36): String {
         return runCatching {
             val root = rootInActiveWindow ?: return ""

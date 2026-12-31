@@ -38,6 +38,9 @@ object UniversalAndroidAgent {
     private val indexedElements = ConcurrentHashMap<Int, IndexedElement>()
     @Volatile private var screenGeneration: Int = 0
     @Volatile private var lastExternalScreenMap: String = ""
+    @Volatile private var lastObservation: ScreenObservation? = null
+
+    fun getLastObservation(): ScreenObservation? = lastObservation
     private val sessionStepLogs = java.util.Collections.synchronizedList(mutableListOf<AgentStepLog>())
 
     fun clearSessionLogs() {
@@ -187,6 +190,7 @@ object UniversalAndroidAgent {
                     maxItems = if (detailed) 72 else 52,
                     maxLabelChars = if (detailed) 160 else 68
                 )
+                val obs = lastObservation
                 if (map.isBlank()) {
                     val log = recordStep(
                         AgentTaskState.FAILED, "Observe active screen", currentPkg, "observe",
@@ -200,9 +204,10 @@ object UniversalAndroidAgent {
                         stepLog = log
                     )
                 } else {
-                    val semantic = SemanticScreenInterpreter.buildSemanticHeader(currentPkg, map)
+                    val semantic = obs?.plannerSummary?.takeIf { it.isNotBlank() }
+                        ?: SemanticScreenInterpreter.buildSemanticHeader(currentPkg, map)
                     val log = recordStep(
-                        AgentTaskState.OBSERVING, "Observe active screen", currentPkg, "observe",
+                        AgentTaskState.OBSERVING, "Observe active screen", obs?.foregroundPackage ?: currentPkg, "observe",
                         "Screen captured", "Observation ready (task still in progress — select next action)", false, semantic
                     )
                     AutomationActionResult(
@@ -561,7 +566,8 @@ object UniversalAndroidAgent {
                 }
             }
             val map = buildUniversalScreenMap(svc)
-            val semantic = SemanticScreenInterpreter.buildSemanticHeader(targetPkg, map)
+            val semantic = lastObservation?.plannerSummary?.takeIf { it.isNotBlank() }
+                ?: SemanticScreenInterpreter.buildSemanticHeader(targetPkg, map)
             val log = recordStep(
                 AgentTaskState.VERIFYING, "Open $label", label, "open_app($label)",
                 "Launched $label", "Foreground app verified ($targetPkg)", true, semantic
@@ -603,157 +609,40 @@ object UniversalAndroidAgent {
         maxLabelChars: Int = 68
     ): String {
         return runCatching {
-            val root = getActiveWindowRoot(svc) ?: return ""
-            val pkg = root.packageName?.toString().orEmpty()
-            if (isSensitive(pkg)) return "[PRIVACY GUARD: Sensitive app $pkg]"
-
-            indexedElements.clear()
             val currentGen = ++screenGeneration
-            val dm = svc.resources.displayMetrics
-            val screenW = dm.widthPixels.coerceAtLeast(1)
-            val screenH = dm.heightPixels.coerceAtLeast(1)
-            val density = dm.density.coerceAtLeast(1f)
-
-            data class CandidateNode(
-                val zone: String,
-                val role: String,
-                val label: String,
-                val rect: Rect,
-                val priority: Int,
-                val isEditable: Boolean,
-                val isAvatar: Boolean
+            val observation = LocalPerceptionEngine.observeService(
+                svc = svc,
+                screenGeneration = currentGen,
+                maxItems = maxItems,
+                maxLabelChars = maxLabelChars
             )
+            lastObservation = observation
+            indexedElements.clear()
 
-            val collected = mutableListOf<CandidateNode>()
-            val seen = HashSet<String>()
-            val rect = Rect()
-
-            fun walk(node: AccessibilityNodeInfo?, inheritedClickable: Boolean, inheritedLongClickable: Boolean) {
-                if (node == null || collected.size >= 380) return
-
-                var curClickable = inheritedClickable
-                var curLong = inheritedLongClickable
-
-                if (node.isVisibleToUser) {
-                    node.getBoundsInScreen(rect)
-                    val isItemSized = !rect.isEmpty && rect.height() < (screenH * 0.55f)
-                    if (isItemSized && node.isClickable) curClickable = true
-                    if (isItemSized && node.isLongClickable) curLong = true
-
-                    val text = if (node.isPassword) "[PASSWORD]" else node.text?.toString()?.trim().orEmpty()
-                    val desc = node.contentDescription?.toString()?.trim().orEmpty()
-                    val resHint = node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ')?.replace('-', ' ')?.trim().orEmpty()
-                    val cls = node.className?.toString()?.lowercase().orEmpty()
-                    val isImg = cls.contains("imageview") || cls.contains("imagebutton")
-                    val isFabCls = cls.contains("floatingactionbutton")
-                    val isSwitch = node.isCheckable || cls.contains("switch") || cls.contains("checkbox") || cls.contains("toggle")
-
-                    val rawLabel = when {
-                        text.isNotEmpty() && isSwitch -> "$text[${if (node.isChecked) "ON" else "OFF"}]"
-                        text.isNotEmpty() -> text
-                        desc.isNotEmpty() && isSwitch -> "$desc[${if (node.isChecked) "ON" else "OFF"}]"
-                        desc.isNotEmpty() -> desc
-                        node.isEditable -> if (resHint.isNotEmpty()) "Input($resHint)" else "Input"
-                        isSwitch && resHint.isNotEmpty() -> "$resHint[${if (node.isChecked) "ON" else "OFF"}]"
-                        (curClickable || isImg || isFabCls) && resHint.isNotEmpty() -> resHint
-                        else -> ""
-                    }
-
-                    if (rawLabel.isNotEmpty() && !rect.isEmpty && rect.width() > 6 && rect.height() > 6) {
-                        val cx = rect.centerX()
-                        val cy = rect.centerY()
-                        val zone = when {
-                            cy < screenH * 0.13f -> "TOP"
-                            cy > screenH * 0.85f -> "BOT"
-                            else -> "MAIN"
-                        }
-                        val combined = "$rawLabel $desc $resHint".lowercase()
-                        val wDp = rect.width() / density
-                        val hDp = rect.height() / density
-                        val isSmallSquare = wDp in 22f..96f && hDp in 22f..96f && kotlin.math.abs(wDp - hDp) <= 22f
-                        val isAvatar = combined.contains("contact photo") || combined.contains("profile pic") ||
-                            combined.contains("avatar") || combined.contains("profile photo") ||
-                            (zone == "MAIN" && isImg && isSmallSquare && cx < screenW * 0.22f)
-                        val isThreeDot = THREE_DOT_KEYWORDS.any { combined.contains(it) } ||
-                            (combined.contains("menu") && (isImg || curClickable) && cx > screenW * 0.78f)
-                        val isBottomRight = cx > screenW * 0.70f && cy > screenH * 0.65f
-                        val isFab = isFabCls || (isBottomRight && (isImg || curClickable) &&
-                            (combined.contains("fab") || combined.contains("new") || combined.contains("add") ||
-                                combined.contains("compose") || combined.contains("status") || combined.contains("camera") || combined.contains("edit")))
-
-                        val role = when {
-                            node.isPassword -> "PWD"
-                            node.isEditable -> "INPUT"
-                            isFab -> "FAB"
-                            isThreeDot -> "3-DOT"
-                            isSwitch -> "TOGGLE"
-                            isAvatar -> "AVATAR"
-                            cls.contains("button") -> "BTN"
-                            curClickable && curLong -> "TAP/HOLD"
-                            curClickable -> "TAP"
-                            else -> "TXT"
-                        }
-
-                        val priority = when (role) {
-                            "PWD", "INPUT", "FAB" -> 100
-                            "3-DOT" -> 99
-                            "TOGGLE" -> 97
-                            "BTN" -> 94
-                            "TAP/HOLD" -> if (zone == "TOP" || zone == "BOT") 95 else 86
-                            "TAP" -> if (zone == "TOP" || zone == "BOT") 93 else 82
-                            "AVATAR" -> 25
-                            else -> if (zone == "TOP" || zone == "BOT") 76 else 52
-                        }
-
-                        val compactLabel = (if (role == "3-DOT" && !rawLabel.lowercase().contains("3-dot")) "$rawLabel(3-dot)" else rawLabel)
-                            .replace(Regex("\\s+"), " ")
-                            .take(maxLabelChars)
-
-                        val dedupKey = "$role|${compactLabel.take(36)}@${cx / 22},${cy / 22}"
-                        if (seen.add(dedupKey)) {
-                            collected.add(
-                                CandidateNode(zone, role, compactLabel, Rect(rect), priority, node.isEditable, isAvatar)
-                            )
-                        }
-                    }
-                }
-
-                for (i in 0 until node.childCount) {
-                    if (collected.size >= 380) break
-                    walk(node.getChild(i), curClickable, curLong)
-                }
+            if (observation.privacyBlocked) {
+                return observation.renderedScreenMap
+            }
+            if (observation.renderedScreenMap.isBlank()) {
+                return ""
             }
 
-            walk(root, inheritedClickable = false, inheritedLongClickable = false)
-
-            val picked = if (collected.size <= maxItems) collected
-            else collected.sortedWith(compareByDescending<CandidateNode> { it.priority }.thenBy { it.rect.centerY() }).take(maxItems)
-
-            val sb = StringBuilder()
-            sb.append("ACTIVE APP: ").append(pkg).append("\n")
-            var nextId = 1
-
-            fun emitZone(title: String, items: List<CandidateNode>) {
-                if (items.isEmpty()) return
-                sb.append(title).append(": ")
-                val ordered = items.sortedWith(compareBy({ it.rect.centerY() / 36 }, { it.rect.centerX() }))
-                ordered.forEachIndexed { idx, item ->
-                    val id = nextId++
-                    indexedElements[id] = IndexedElement(id, item.label, item.role, item.rect, item.isEditable, item.isAvatar, currentGen)
-                    if (idx > 0) sb.append(" | ")
-                    sb.append("[").append(id).append("]").append(item.label).append("<").append(item.role).append(">")
-                }
-                sb.append("\n")
+            observation.elements.forEach { el ->
+                indexedElements[el.id] = IndexedElement(
+                    id = el.id,
+                    label = el.label,
+                    role = el.role,
+                    rect = el.bounds.toAndroidRect(),
+                    isEditable = el.isEditable,
+                    isAvatar = el.isAvatar,
+                    generation = currentGen
+                )
             }
 
-            emitZone("TOP", picked.filter { it.zone == "TOP" })
-            emitZone("MAIN", picked.filter { it.zone == "MAIN" })
-            emitZone("BOT", picked.filter { it.zone == "BOT" })
-            val finalMap = sb.toString().trimEnd()
-            if (pkg.isNotBlank() && pkg != svc.packageName && finalMap.isNotBlank()) {
-                lastExternalScreenMap = finalMap
+            val pkg = observation.foregroundPackage
+            if (pkg.isNotBlank() && pkg != svc.packageName && observation.renderedScreenMap.isNotBlank()) {
+                lastExternalScreenMap = observation.renderedScreenMap
             }
-            finalMap
+            observation.renderedScreenMap
         }.getOrDefault("")
     }
 
